@@ -22,6 +22,7 @@ import (
 
 type Handler struct {
 	drafts   *application.Drafts
+	quotes   *application.Quotes
 	verifier *auth.Verifier
 	ready    func(context.Context) error
 }
@@ -29,14 +30,15 @@ type Handler struct {
 type requestKey struct{}
 type identity struct{ requestID, correlationID string }
 
-func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(context.Context) error) http.Handler {
-	h := &Handler{drafts: drafts, verifier: verifier, ready: ready}
+func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(context.Context) error, quotes *application.Quotes) http.Handler {
+	h := &Handler{drafts: drafts, verifier: verifier, ready: ready, quotes: quotes}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	router.Get("/readyz", h.readiness)
 	router.Post("/orders", h.create)
 	router.Patch("/orders/{id}", h.edit)
+	router.Post("/orders/{id}/quote", h.quote)
 	router.Get("/orders", h.list)
 	router.Get("/orders/{id}", h.get)
 	router.Get("/orders/{id}/history", h.history)
@@ -133,7 +135,14 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, code string)
 }
 
 func respond(w http.ResponseWriter, r *http.Request, status int, value any, err error) {
+	var rejected *domain.QuoteRejected
 	switch {
+	case errors.As(err, &rejected):
+		writeError(w, r, http.StatusUnprocessableEntity, rejected.Code)
+	case errors.Is(err, domain.ErrQuoteDependency):
+		writeError(w, r, http.StatusServiceUnavailable, "QUOTE_DEPENDENCY_UNAVAILABLE")
+	case errors.Is(err, domain.ErrQuoteChanged):
+		writeError(w, r, http.StatusConflict, "QUOTE_CHANGED")
 	case err == nil:
 		writeJSON(w, status, value)
 	case errors.Is(err, domain.ErrOrderNotFound):

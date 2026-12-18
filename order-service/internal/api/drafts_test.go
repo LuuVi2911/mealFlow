@@ -45,7 +45,11 @@ func TestDraftExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(api.NewRouter(drafts, verifier, database.Store.Ready))
+	client, err := application.NewQuoteClient("http://127.0.0.1:1", "fixture-restaurant", "http://127.0.0.1:1", "fixture-delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.NewRouter(drafts, verifier, database.Store.Ready, application.NewQuotes(drafts, client)))
 	defer server.Close()
 	gateway := testutil.StartGateway(t, ctx, server.URL, tokens.PublicKey)
 	createBody, err := os.ReadFile("testdata/create-draft-v1.json")
