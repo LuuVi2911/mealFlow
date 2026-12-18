@@ -76,8 +76,20 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer listener.Close()
+	restaurantURL := os.Getenv("ORDER_RESTAURANT_URL")
+	if restaurantURL == "" {
+		restaurantURL = "http://127.0.0.1:8083"
+	}
+	deliveryURL := os.Getenv("ORDER_DELIVERY_URL")
+	if deliveryURL == "" {
+		deliveryURL = "http://127.0.0.1:8084"
+	}
+	quoteClient, err := application.NewQuoteClient(restaurantURL, os.Getenv("RESTAURANT_ORDER_SERVICE_TOKEN"), deliveryURL, os.Getenv("DELIVERY_ORDER_SERVICE_TOKEN"))
+	if err != nil {
+		return err
+	}
 	drafts := application.NewDrafts(store, nil)
-	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready, application.NewQuotes(drafts, quoteClient)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	workersDone := make(chan error, 3)
 	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
