@@ -21,6 +21,12 @@ type Store struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
+func (s *Store) Ready(ctx context.Context) error {
+	// This verifies the schema and runtime role, rather than only the TCP connection.
+	_, err := s.pool.Exec(ctx, "SELECT 1 FROM users, account_invitations, outbox_events WHERE false")
+	return err
+}
+
 type RegistrationTx struct{ queries *db.Queries }
 
 // WithRegistration runs the local registration commands in one transaction.

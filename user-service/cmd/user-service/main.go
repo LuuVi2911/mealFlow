@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/LuuVi2911/mealFlow/user-service/internal/domain"
@@ -17,7 +19,7 @@ import (
 const serviceName = "user-service"
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		// Avoid emitting a driver error containing connection settings.
@@ -27,9 +29,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		return errors.New("expected migrate or seed-invitations")
+	if len(args) == 0 || (len(args) == 1 && args[0] == "serve") {
+		return serve(ctx)
 	}
+	if len(args) != 1 {
+		return errors.New("expected serve, migrate or seed-invitations")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	switch args[0] {
 	case "migrate":
 		dsn := os.Getenv("USER_MIGRATION_DATABASE_URL")
