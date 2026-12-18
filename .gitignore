@@ -7,3 +7,8 @@
 *.key
 .DS_Store
 /coverage/
+
+# Local development agent instructions and private design documents
+/.agent/
+/.agents/
+/AGENTS.md
