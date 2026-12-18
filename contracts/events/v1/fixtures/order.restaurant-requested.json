@@ -1,0 +1,26 @@
+{
+  "eventId": "evt-order.restaurant-requested",
+  "eventType": "order.restaurant-requested",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 3,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-payment.authorized",
+  "payload": {
+    "restaurantId": "r1",
+    "items": [
+      {
+        "foodId": "f1",
+        "name": "Soup",
+        "quantity": 2,
+        "options": [],
+        "note": "No onions"
+      }
+    ],
+    "restaurantNote": "Extra sauce"
+  },
+  "orderId": "ord-42"
+}

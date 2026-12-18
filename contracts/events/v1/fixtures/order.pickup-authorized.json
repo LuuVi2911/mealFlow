@@ -1,0 +1,17 @@
+{
+  "eventId": "evt-order.pickup-authorized",
+  "eventType": "order.pickup-authorized",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 5,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-restaurant.food-ready",
+  "payload": {
+    "deliveryId": "del-42",
+    "assignmentId": "assign-42"
+  },
+  "orderId": "ord-42"
+}

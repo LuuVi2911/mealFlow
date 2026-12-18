@@ -1,0 +1,26 @@
+{
+  "eventId": "evt-food-item.created",
+  "eventType": "food-item.created",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "restaurant-service",
+  "aggregateId": "f1",
+  "aggregateVersion": 1,
+  "partitionKey": "r1",
+  "correlationId": "corr-food-item.created",
+  "causationId": "req-42",
+  "payload": {
+    "restaurantId": "r1",
+    "foodId": "f1",
+    "sourceVersion": 1,
+    "archived": false,
+    "snapshot": {
+      "name": "Soup",
+      "description": "Demo",
+      "unitPriceMinor": 1200,
+      "currency": "EUR",
+      "available": true,
+      "categoryId": "c1"
+    }
+  }
+}

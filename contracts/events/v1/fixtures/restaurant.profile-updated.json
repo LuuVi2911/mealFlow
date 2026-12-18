@@ -1,0 +1,23 @@
+{
+  "eventId": "evt-restaurant.profile-updated",
+  "eventType": "restaurant.profile-updated",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "restaurant-service",
+  "aggregateId": "r1",
+  "aggregateVersion": 1,
+  "partitionKey": "r1",
+  "correlationId": "corr-restaurant.profile-updated",
+  "causationId": "req-42",
+  "payload": {
+    "restaurantId": "r1",
+    "sourceVersion": 1,
+    "archived": false,
+    "snapshot": {
+      "name": "Demo Cafe",
+      "description": "Synthetic menu",
+      "pickupId": "REST_01",
+      "zone": "A"
+    }
+  }
+}

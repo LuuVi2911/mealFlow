@@ -1,0 +1,20 @@
+{
+  "eventId": "evt-delivery.offer-created",
+  "eventType": "delivery.offer-created",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "delivery-service",
+  "aggregateId": "offer-42",
+  "aggregateVersion": 1,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-order.delivery-requested",
+  "payload": {
+    "offerId": "offer-42",
+    "driverId": "driver-1",
+    "pickupZone": "A",
+    "destinationZone": "B",
+    "expiresAt": "2026-12-18T12:02:30Z"
+  },
+  "orderId": "ord-42"
+}

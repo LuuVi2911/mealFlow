@@ -1,0 +1,18 @@
+{
+  "eventId": "evt-order.payment-requested",
+  "eventType": "order.payment-requested",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 2,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "req-42",
+  "payload": {
+    "attemptId": "attempt-42",
+    "amountMinor": 2850,
+    "currency": "EUR"
+  },
+  "orderId": "ord-42"
+}

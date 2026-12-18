@@ -1,0 +1,16 @@
+{
+  "eventId": "evt-user.registered",
+  "eventType": "user.registered",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "user-service",
+  "aggregateId": "usr-42",
+  "aggregateVersion": 1,
+  "partitionKey": "usr-42",
+  "correlationId": "corr-user.registered",
+  "causationId": "req-42",
+  "payload": {
+    "userId": "usr-42",
+    "role": "CUSTOMER"
+  }
+}

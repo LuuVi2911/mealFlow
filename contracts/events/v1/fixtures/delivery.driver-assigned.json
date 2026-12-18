@@ -1,0 +1,18 @@
+{
+  "eventId": "evt-delivery.driver-assigned",
+  "eventType": "delivery.driver-assigned",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "delivery-service",
+  "aggregateId": "del-42",
+  "aggregateVersion": 2,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-delivery.offer-created",
+  "payload": {
+    "deliveryId": "del-42",
+    "driverId": "driver-1",
+    "assignmentId": "assign-42"
+  },
+  "orderId": "ord-42"
+}

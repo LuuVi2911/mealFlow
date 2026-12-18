@@ -1,0 +1,18 @@
+{
+  "eventId": "evt-order.kitchen-cancellation-requested",
+  "eventType": "order.kitchen-cancellation-requested",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 5,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-delivery.failed",
+  "payload": {
+    "restaurantId": "r1",
+    "ticketId": "ticket-42",
+    "reason": "NO_DRIVER"
+  },
+  "orderId": "ord-42"
+}

@@ -1,0 +1,19 @@
+{
+  "eventId": "evt-delivery.order-picked-up",
+  "eventType": "delivery.order-picked-up",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "delivery-service",
+  "aggregateId": "del-42",
+  "aggregateVersion": 3,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-order.pickup-authorized",
+  "payload": {
+    "deliveryId": "del-42",
+    "driverId": "driver-1",
+    "assignmentId": "assign-42",
+    "deliveryVersion": 3
+  },
+  "orderId": "ord-42"
+}

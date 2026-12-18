@@ -1,0 +1,17 @@
+{
+  "eventId": "evt-order.cancelled",
+  "eventType": "order.cancelled",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 2,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "req-42",
+  "payload": {
+    "reason": "CUSTOMER_CANCELLED",
+    "orderVersion": 2
+  },
+  "orderId": "ord-42"
+}

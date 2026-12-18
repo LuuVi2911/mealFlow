@@ -1,0 +1,20 @@
+{
+  "eventId": "evt-payment.failed",
+  "eventType": "payment.failed",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "payment-service",
+  "aggregateId": "pay-9",
+  "aggregateVersion": 1,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-order.payment-requested",
+  "payload": {
+    "paymentId": "pay-9",
+    "attemptId": "attempt-42",
+    "amountMinor": 2850,
+    "currency": "EUR",
+    "resultCode": "DECLINED"
+  },
+  "orderId": "ord-42"
+}

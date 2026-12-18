@@ -1,0 +1,18 @@
+{
+  "eventId": "evt-restaurant.order-accepted",
+  "eventType": "restaurant.order-accepted",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "restaurant-service",
+  "aggregateId": "ticket-42",
+  "aggregateVersion": 2,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-restaurant.ticket-created",
+  "payload": {
+    "ticketId": "ticket-42",
+    "restaurantId": "r1",
+    "ticketVersion": 2
+  },
+  "orderId": "ord-42"
+}
