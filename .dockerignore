@@ -13,3 +13,5 @@ coverage
 /.agent/
 /.agents/
 /AGENTS.md
+/agent/
+/skills-lock.json

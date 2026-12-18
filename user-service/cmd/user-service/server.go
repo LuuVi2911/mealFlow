@@ -7,10 +7,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/LuuVi2911/mealFlow/user-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/application"
+	"github.com/LuuVi2911/mealFlow/user-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -54,6 +56,25 @@ func serve(ctx context.Context) error {
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024,
 	}
+	brokers := os.Getenv("USER_KAFKA_BROKERS")
+	if brokers == "" {
+		brokers = "127.0.0.1:9092"
+	}
+	kafka, err := messaging.NewKafkaClient(strings.Split(brokers, ","))
+	if err != nil {
+		return err
+	}
+	defer kafka.Close()
+	publisher := messaging.NewPublisher(store, kafka)
+	workerCtx, stopPublisher := context.WithCancel(ctx)
+	publisherDone := make(chan error, 1)
+	go func() { publisherDone <- publisher.Run(workerCtx) }()
+	defer func() {
+		stopPublisher()
+		if err := <-publisherDone; err != nil {
+			slog.Error("user outbox publisher stopped")
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	slog.Info("user HTTP server listening", "service", serviceName, "address", listener.Addr().String())
