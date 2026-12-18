@@ -100,3 +100,14 @@ func (s *Store) SeedInvitation(ctx context.Context, id uuid.UUID, role domain.Ro
 		return nil
 	})
 }
+
+func (s *Store) FindCredentials(ctx context.Context, email string) (domain.Credentials, error) {
+	row, err := db.New(s.pool).FindCredentials(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Credentials{}, domain.ErrBadCredentials
+	}
+	if err != nil {
+		return domain.Credentials{}, fmt.Errorf("read credentials: %w", err)
+	}
+	return domain.Credentials{ID: row.ID, Role: domain.Role(row.Role), PasswordHash: row.PasswordHash}, nil
+}

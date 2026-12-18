@@ -3,6 +3,8 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +27,15 @@ func TestRegisterHTTP(t *testing.T) {
 	driverID := uuid.New()
 	db.SeedInvitation(t, ctx, "synthetic-driver-token", driverID, domain.Driver, time.Now().Add(time.Hour))
 	db.SeedInvitation(t, ctx, "synthetic-expired-token", uuid.New(), domain.Driver, time.Now().Add(-time.Hour))
-	router := api.NewRouter(application.NewRegistration(db.Store), db.Runtime.Ping)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := application.NewLogin(db.Store, key, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := api.NewRouter(application.NewRegistration(db.Store), login, db.Store.Ready)
 	fixture := func(name string) string {
 		t.Helper()
 		raw, err := os.ReadFile("testdata/" + name + ".json")

@@ -23,3 +23,8 @@ ON CONFLICT (reserved_user_id) DO NOTHING;
 
 -- name: GetInvitationMapping :one
 SELECT token_hash, role FROM account_invitations WHERE reserved_user_id = $1;
+
+-- name: FindCredentials :one
+SELECT id, role, password_hash
+FROM users
+WHERE email = $1;

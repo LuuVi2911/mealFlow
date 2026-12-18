@@ -68,6 +68,25 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
+const findCredentials = `-- name: FindCredentials :one
+SELECT id, role, password_hash
+FROM users
+WHERE email = $1
+`
+
+type FindCredentialsRow struct {
+	ID           uuid.UUID
+	Role         string
+	PasswordHash string
+}
+
+func (q *Queries) FindCredentials(ctx context.Context, email string) (FindCredentialsRow, error) {
+	row := q.db.QueryRow(ctx, findCredentials, email)
+	var i FindCredentialsRow
+	err := row.Scan(&i.ID, &i.Role, &i.PasswordHash)
+	return i, err
+}
+
 const getInvitationMapping = `-- name: GetInvitationMapping :one
 SELECT token_hash, role FROM account_invitations WHERE reserved_user_id = $1
 `
