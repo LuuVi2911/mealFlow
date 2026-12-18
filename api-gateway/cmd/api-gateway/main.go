@@ -1,9 +1,93 @@
 package main
 
-import "log/slog"
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/LuuVi2911/mealFlow/api-gateway/internal/api"
+	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+)
 
 const serviceName = "api-gateway"
 
 func main() {
-	slog.Info("service module scaffold", "service", serviceName)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := serve(ctx); err != nil {
+		slog.Error("gateway startup or shutdown failed", "service", serviceName)
+		os.Exit(1)
+	}
+}
+
+func serve(ctx context.Context) error {
+	public, err := auth.LoadPublicKey(os.Getenv("GATEWAY_JWT_PUBLIC_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(public, time.Now)
+	if err != nil {
+		return err
+	}
+	defaults := map[api.Service]string{
+		api.User: "http://127.0.0.1:8081", api.Order: "http://127.0.0.1:8082", api.Restaurant: "http://127.0.0.1:8083",
+		api.Delivery: "http://127.0.0.1:8084", api.Notification: "http://127.0.0.1:8086", api.Search: "http://127.0.0.1:8087",
+	}
+	upstreams := make(map[api.Service]*url.URL)
+	for service, fallback := range defaults {
+		value := os.Getenv("GATEWAY_" + strings.ToUpper(string(service)) + "_URL")
+		if value == "" {
+			value = fallback
+		}
+		upstream, err := url.Parse(value)
+		if err != nil {
+			return err
+		}
+		upstreams[service] = upstream
+	}
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: upstreams})
+	if err != nil {
+		return err
+	}
+	address := os.Getenv("GATEWAY_HTTP_ADDR")
+	if address == "" {
+		address = "127.0.0.1:8080"
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	server := &http.Server{Handler: gateway, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	slog.Info("gateway HTTP server listening", "service", serviceName, "address", listener.Addr().String())
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			<-done
+			return err
+		}
+		err := <-done
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
