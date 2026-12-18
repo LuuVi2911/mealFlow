@@ -1,9 +1,139 @@
 package main
 
-import "log/slog"
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/migrations"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
 const serviceName = "restaurant-service"
 
 func main() {
-	slog.Info("service module scaffold", "service", serviceName)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		// Avoid logging driver errors that might include a connection string.
+		slog.Error("restaurant command failed", "service", serviceName)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 || (len(args) == 1 && args[0] == "serve") {
+		return serve(ctx)
+	}
+	if len(args) != 1 {
+		return errors.New("expected serve, migrate or seed-catalog")
+	}
+	switch args[0] {
+	case "migrate":
+		dsn := os.Getenv("RESTAURANT_MIGRATION_DATABASE_URL")
+		if dsn == "" {
+			return errors.New("missing RESTAURANT_MIGRATION_DATABASE_URL")
+		}
+		return migrations.Up(dsn)
+	case "seed-catalog":
+		seedCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		pool, err := runtimePool(seedCtx)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		if err := repository.SeedCatalog(seedCtx, pool); err != nil {
+			return err
+		}
+		slog.Info("restaurant catalog fixture configured", "service", serviceName)
+		return nil
+	default:
+		return errors.New("unknown restaurant command")
+	}
+}
+
+func runtimePool(ctx context.Context) (*pgxpool.Pool, error) {
+	dsn := os.Getenv("RESTAURANT_DATABASE_URL")
+	if dsn == "" {
+		return nil, errors.New("missing RESTAURANT_DATABASE_URL")
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.MaxConns = min(config.MaxConns, 8)
+	config.MinConns = min(config.MinConns, config.MaxConns)
+	return pgxpool.NewWithConfig(ctx, config)
+}
+
+func serve(ctx context.Context) error {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pool, err := runtimePool(startup)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	store := repository.New(pool)
+	if err := store.Ready(startup); err != nil {
+		return err
+	}
+	publicKey, err := auth.LoadPublicKey(os.Getenv("RESTAURANT_JWT_PUBLIC_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(publicKey, time.Now)
+	if err != nil {
+		return err
+	}
+	address := os.Getenv("RESTAURANT_HTTP_ADDR")
+	if address == "" {
+		address = "127.0.0.1:8083"
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	server := &http.Server{
+		Handler:           api.NewRouter(store, verifier),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 * 1024,
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	slog.Info("restaurant HTTP server listening", "service", serviceName, "address", listener.Addr().String())
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			closeErr := server.Close()
+			<-done
+			return errors.Join(err, closeErr)
+		}
+		err := <-done
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
