@@ -39,6 +39,7 @@ func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(c
 	router.Post("/orders", h.create)
 	router.Patch("/orders/{id}", h.edit)
 	router.Post("/orders/{id}/quote", h.quote)
+	router.Post("/orders/{id}/checkout", h.checkout)
 	router.Get("/orders", h.list)
 	router.Get("/orders/{id}", h.get)
 	router.Get("/orders/{id}/history", h.history)
@@ -141,6 +142,8 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any, err 
 		writeError(w, r, http.StatusUnprocessableEntity, rejected.Code)
 	case errors.Is(err, domain.ErrQuoteDependency):
 		writeError(w, r, http.StatusServiceUnavailable, "QUOTE_DEPENDENCY_UNAVAILABLE")
+	case errors.Is(err, domain.ErrIdempotencyConflict):
+		writeError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
 	case errors.Is(err, domain.ErrQuoteChanged):
 		writeError(w, r, http.StatusConflict, "QUOTE_CHANGED")
 	case err == nil:

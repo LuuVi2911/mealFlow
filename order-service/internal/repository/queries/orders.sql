@@ -25,6 +25,8 @@ SET status = sqlc.arg(status),
     kitchen_cancellation_pending = sqlc.arg(kitchen_cancellation_pending),
     review_required = sqlc.arg(review_required)
 WHERE id = sqlc.arg(id) AND version = sqlc.arg(expected_version)
+  AND (sqlc.arg(status)::text <> 'PAYMENT_PENDING' OR
+       (status = 'DRAFT' AND expires_at > sqlc.arg(transition_at)::timestamptz))
 RETURNING *;
 
 -- name: InsertHistory :exec

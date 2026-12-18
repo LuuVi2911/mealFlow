@@ -267,6 +267,8 @@ SET status = $1,
     kitchen_cancellation_pending = $9,
     review_required = $10
 WHERE id = $11 AND version = $12
+  AND ($1::text <> 'PAYMENT_PENDING' OR
+       (status = 'DRAFT' AND expires_at > $13::timestamptz))
 RETURNING id, customer_id, restaurant_id, restaurant_note, status, version, created_at, expires_at, correlation_id, current_quote_id, payment_attempt_id, ticket_id, delivery_id, assignment_id, kitchen_status, delivery_status, kitchen_cancellation_pending, review_required
 `
 
@@ -283,6 +285,7 @@ type UpdateOrderStateParams struct {
 	ReviewRequired             bool
 	ID                         uuid.UUID
 	ExpectedVersion            int64
+	TransitionAt               pgtype.Timestamptz
 }
 
 func (q *Queries) UpdateOrderState(ctx context.Context, arg UpdateOrderStateParams) (Order, error) {
@@ -299,6 +302,7 @@ func (q *Queries) UpdateOrderState(ctx context.Context, arg UpdateOrderStatePara
 		arg.ReviewRequired,
 		arg.ID,
 		arg.ExpectedVersion,
+		arg.TransitionAt,
 	)
 	var i Order
 	err := row.Scan(
