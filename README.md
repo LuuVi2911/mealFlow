@@ -1,6 +1,6 @@
 # MealFlow
 
-MealFlow is a Go food delivery backend for the thesis demonstration. See the [high-level design](01-mealflow-high-level-design.md), [low-level design](02-mealflow-low-level-design.md), [order lifecycle](04-mealflow-order-lifecycle-v2.md) and [implementation specification](03-mealflow-implementation-spec.md).
+MealFlow is a Go food delivery backend for a thesis demonstration.
 
 ## Local development
 
@@ -52,5 +52,3 @@ make check
 ```
 
 `make format` formats all modules when intentionally requested. `make check` checks formatting, tests and vet independently within each service module. Stop local dependencies with `docker compose --env-file .env stop user-db kafka` and preserve volumes.
-
-See the [spec progress tracker](docs/spec-progress.md), [local manual testing guide](docs/local-manual-testing.md), and [contribution rules](contribution.md) before implementing a step.
