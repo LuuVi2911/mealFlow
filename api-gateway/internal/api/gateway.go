@@ -134,7 +134,7 @@ func (g *Gateway) requestBoundary(next http.Handler) http.Handler {
 			return
 		}
 		if g.draining.Load() && r.URL.Path != "/healthz" {
-			writeError(w, r, http.StatusServiceUnavailable, "GATEWAY_DRAINING")
+			writeUnavailable(w, r, "GATEWAY_DRAINING", 1)
 			return
 		}
 		if r.ContentLength > g.maxBodyBytes {
@@ -180,6 +180,9 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 			ctx, cancel := context.WithTimeout(r.Context(), g.requestTimeout)
 			defer cancel()
 			r = r.WithContext(ctx)
+		} else if r.ContentLength != 0 {
+			writeError(w, r, http.StatusBadRequest, "INVALID_STREAM_REQUEST")
+			return
 		}
 		if len(route.roles) == 0 {
 			if !g.traffic.limit(w, r, route.group, info(r).clientIP) {
@@ -231,7 +234,7 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 		gate := g.traffic.upstreams[route.service]
 		permit, allowed := gate.circuit.admit(g.traffic.now())
 		if !allowed {
-			writeError(w, r, http.StatusServiceUnavailable, "CIRCUIT_OPEN")
+			writeUnavailable(w, r, "CIRCUIT_OPEN", gate.circuit.retryAfter(g.traffic.now()))
 			return
 		}
 		attempt := &proxyAttempt{gate: gate, permit: permit, stream: route.stream, now: g.traffic.now}

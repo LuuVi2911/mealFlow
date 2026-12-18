@@ -122,7 +122,7 @@ func TestGatewayTrafficControls(t *testing.T) {
 			t.Fatalf("failure %d status %d", i, got.Code)
 		}
 	}
-	if got := send("GET", "/orders", tokens.Valid); got.Code != 503 || orderCalls.Load() != 5 {
+	if got := send("GET", "/orders", tokens.Valid); got.Code != 503 || got.Header().Get("Retry-After") != "10" || orderCalls.Load() != 5 {
 		t.Fatalf("breaker did not isolate upstream: %d calls %d", got.Code, orderCalls.Load())
 	}
 	if got := send("GET", "/restaurants/r1", ""); got.Code != 200 {
@@ -138,7 +138,7 @@ func TestGatewayTrafficControls(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("missing recovery probe")
 	}
-	if got := send("GET", "/orders", other); got.Code != 503 {
+	if got := send("GET", "/orders", other); got.Code != 503 || got.Header().Get("Retry-After") != "1" {
 		t.Fatal("second probe admitted")
 	}
 	holdProbe.Store(false)
@@ -153,6 +153,13 @@ func TestGatewayTrafficControls(t *testing.T) {
 		t.Fatalf("unexpected order upstream calls %d", orderCalls.Load())
 	}
 
+	malformedStream := httptest.NewRequest(http.MethodGet, "/notifications/stream", strings.NewReader("invalid body"))
+	malformedStream.Header.Set("Authorization", "Bearer "+tokens.Valid)
+	malformedResponse := httptest.NewRecorder()
+	gateway.ServeHTTP(malformedResponse, malformedStream)
+	if malformedResponse.Code != 400 || streamCalls.Load() != 0 {
+		t.Fatal("stream request body was forwarded")
+	}
 	server := httptest.NewServer(gateway)
 	defer server.Close()
 	streamToken, err := tokens.Sign(auth.Claims{Role: auth.Customer, RegisteredClaims: jwt.RegisteredClaims{
@@ -211,7 +218,7 @@ func TestGatewayTrafficControls(t *testing.T) {
 		t.Fatal("upstream stream not cancelled")
 	}
 	gateway.BeginDrain()
-	if got := send("GET", "/readyz", ""); got.Code != 503 {
+	if got := send("GET", "/readyz", ""); got.Code != 503 || got.Header().Get("Retry-After") != "1" {
 		t.Fatal("draining gateway remains ready")
 	}
 	independent.Body.Close()
@@ -289,7 +296,7 @@ func TestGatewayIndependentConcurrencyCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != 503 {
+	if response.StatusCode != 503 || response.Header.Get("Retry-After") != "1" {
 		response.Body.Close()
 		t.Fatal("ordinary cap failed")
 	}
@@ -306,7 +313,7 @@ func TestGatewayIndependentConcurrencyCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if denied.StatusCode != 503 {
+	if denied.StatusCode != 503 || denied.Header.Get("Retry-After") != "1" {
 		denied.Body.Close()
 		t.Fatal("stream upstream cap failed")
 	}
@@ -325,4 +332,45 @@ func TestGatewayIndependentConcurrencyCaps(t *testing.T) {
 		t.Fatal("ordinary request did not finish")
 	}
 	gateway.BeginDrain()
+}
+
+func TestGatewayKnownUnavailableRetryHint(t *testing.T) {
+	now := time.Now()
+	tokens, err := fixtures.New(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := auth.NewVerifier(tokens.PublicKey, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("hint") == "true" {
+			w.Header().Set("Retry-After", "7")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: allUpstreams(target)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, path, hint string }{
+		{name: "default hint", path: "/search", hint: "1"},
+		{name: "upstream hint", path: "/search?hint=true", hint: "7"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+			if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != tc.hint {
+				t.Fatalf("unexpected unavailable response: %d retry hint %q", response.Code, response.Header().Get("Retry-After"))
+			}
+		})
+	}
 }

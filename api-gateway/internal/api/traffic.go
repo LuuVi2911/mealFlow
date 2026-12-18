@@ -160,6 +160,11 @@ func (t *traffic) rejectRate(w http.ResponseWriter, r *http.Request, group strin
 	writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED")
 }
 
+func writeUnavailable(w http.ResponseWriter, r *http.Request, code string, retry int) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, retry)))
+	writeError(w, r, http.StatusServiceUnavailable, code)
+}
+
 func (t *traffic) reserve(w http.ResponseWriter, r *http.Request, route policy) (func(), bool) {
 	gate := t.upstreams[route.service]
 	slot := gate.ordinary
@@ -169,7 +174,7 @@ func (t *traffic) reserve(w http.ResponseWriter, r *http.Request, route policy) 
 	select {
 	case slot <- struct{}{}:
 	default:
-		writeError(w, r, http.StatusServiceUnavailable, "UPSTREAM_BUSY")
+		writeUnavailable(w, r, "UPSTREAM_BUSY", 1)
 		return nil, false
 	}
 	if !route.stream {

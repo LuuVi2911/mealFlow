@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -104,6 +105,12 @@ func (c *circuit) trip(now time.Time) {
 	c.openUntil = now.Add(c.openFor)
 	c.generation++
 	slog.Warn("gateway circuit transition", "upstream", c.service, "state", "open", "failures", c.failures)
+}
+
+func (c *circuit) retryAfter(now time.Time) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(1, int(math.Ceil(c.openUntil.Sub(now).Seconds())))
 }
 
 type attemptKey struct{}
