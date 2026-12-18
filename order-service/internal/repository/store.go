@@ -104,6 +104,7 @@ func ApplyLockedAt(ctx context.Context, q *db.Queries, row db.Order, transition 
 	updated, err := q.UpdateOrderState(ctx, db.UpdateOrderStateParams{
 		ID:                         row.ID,
 		ExpectedVersion:            row.Version,
+		TransitionAt:               Timestamp(transition.At),
 		Status:                     string(next.Status),
 		Version:                    next.Version,
 		PaymentAttemptID:           NullableUUID(next.PaymentAttemptID),
