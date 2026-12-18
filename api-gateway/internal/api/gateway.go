@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
@@ -28,6 +30,8 @@ type Config struct {
 	StreamHandshakeTimeout time.Duration
 	MaxBodyBytes           int64
 	MaxHeaderBytes         int
+	Now                    func() time.Time
+	Traffic                *TrafficConfig
 }
 type Gateway struct {
 	verifier       *auth.Verifier
@@ -37,11 +41,15 @@ type Gateway struct {
 	requestTimeout time.Duration
 	maxBodyBytes   int64
 	maxHeaderBytes int
+	traffic        *traffic
+	draining       atomic.Bool
+	streamContext  context.Context
+	stopStreams    context.CancelFunc
 }
 type requestKey struct{}
 type requestInfo struct {
-	id, correlationID, subject, role, token string
-	expiresAt                               time.Time
+	id, correlationID, subject, role, token, clientIP string
+	expiresAt                                         time.Time
 }
 
 func info(r *http.Request) requestInfo { return r.Context().Value(requestKey{}).(requestInfo) }
@@ -65,18 +73,31 @@ func NewGateway(config Config) (*Gateway, error) {
 	if config.RequestTimeout < 0 || config.StreamHandshakeTimeout < 0 || config.MaxBodyBytes < 0 || config.MaxHeaderBytes < 0 {
 		return nil, errors.New("invalid request or transport limits")
 	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
+	trafficConfig := DefaultTrafficConfig()
+	if config.Traffic != nil {
+		trafficConfig = *config.Traffic
+		trafficConfig.TrustedProxies = append([]netip.Prefix(nil), config.Traffic.TrustedProxies...)
+	}
+	if err := trafficConfig.validate(); err != nil {
+		return nil, err
+	}
+	streamContext, stopStreams := context.WithCancel(context.Background())
 	g := &Gateway{verifier: config.Verifier, proxies: make(map[Service]*httputil.ReverseProxy),
 		streamProxies: make(map[Service]*httputil.ReverseProxy), requestTimeout: config.RequestTimeout,
-		maxBodyBytes: config.MaxBodyBytes, maxHeaderBytes: config.MaxHeaderBytes}
+		maxBodyBytes: config.MaxBodyBytes, maxHeaderBytes: config.MaxHeaderBytes, traffic: newTraffic(trafficConfig, config.Now), streamContext: streamContext, stopStreams: stopStreams}
 	for _, service := range Services() {
 		target := config.Upstreams[service]
 		if target == nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil ||
 			(target.Path != "" && target.Path != "/") || target.RawQuery != "" || target.Fragment != "" || target.Opaque != "" {
+			stopStreams()
 			return nil, fmt.Errorf("invalid fixed upstream for %s", service)
 		}
 		copyURL := *target
-		g.proxies[service] = newProxy(service, &copyURL, &retryTransport{base: newTransport(config.RequestTimeout, 32)}, false)
-		g.streamProxies[service] = newProxy(service, &copyURL, newTransport(config.StreamHandshakeTimeout, 64), true)
+		g.proxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: &retryTransport{base: newTransport(config.RequestTimeout, trafficConfig.OrdinaryConcurrency)}}, false)
+		g.streamProxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: newTransport(config.StreamHandshakeTimeout, trafficConfig.StreamConcurrency)}, true)
 	}
 	router := chi.NewRouter()
 	router.Use(g.requestBoundary)
@@ -95,6 +116,10 @@ func NewGateway(config Config) (*Gateway, error) {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.router.ServeHTTP(w, r) }
 
+// BeginDrain rejects new traffic and cancels existing SSE connections, allowing
+// ordinary in-flight requests to finish within their own budget.
+func (g *Gateway) BeginDrain() { g.draining.Store(true); g.stopStreams() }
+
 func (g *Gateway) requestBoundary(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := uuid.NewString()
@@ -103,9 +128,17 @@ func (g *Gateway) requestBoundary(next http.Handler) http.Handler {
 			correlationID = id
 		}
 		w.Header().Set("X-Request-ID", id)
-		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, requestInfo{id: id, correlationID: correlationID}))
+		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, requestInfo{id: id, correlationID: correlationID, clientIP: clientIP(r, g.traffic.config.TrustedProxies)}))
 		if headerSize(r) > g.maxHeaderBytes {
 			writeError(w, r, http.StatusRequestHeaderFieldsTooLarge, "HEADERS_TOO_LARGE")
+			return
+		}
+		if g.draining.Load() && r.URL.Path != "/healthz" {
+			writeError(w, r, http.StatusServiceUnavailable, "GATEWAY_DRAINING")
+			return
+		}
+		if r.ContentLength > g.maxBodyBytes {
+			writeError(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
 			return
 		}
 		// Reject non-canonical and absolute-form targets before any routing decision.
@@ -148,7 +181,14 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 			defer cancel()
 			r = r.WithContext(ctx)
 		}
-		if len(route.roles) > 0 {
+		if len(route.roles) == 0 {
+			if !g.traffic.limit(w, r, route.group, info(r).clientIP) {
+				return
+			}
+		} else {
+			if !g.traffic.limit(w, r, "protected-ip", info(r).clientIP) {
+				return
+			}
 			token := bearer(r)
 			claims, err := g.verifier.Verify(token)
 			if err != nil {
@@ -165,13 +205,42 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 			identity.role = claims.Role
 			identity.expiresAt = claims.ExpiresAt.Time
 			r = r.WithContext(context.WithValue(r.Context(), requestKey{}, identity))
+			if !g.traffic.limit(w, r, route.group, identity.subject) {
+				return
+			}
+			if route.stream {
+				duration := identity.expiresAt.Sub(g.traffic.now())
+				if duration <= 0 {
+					writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED")
+					return
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), duration)
+				stop := context.AfterFunc(g.streamContext, cancel)
+				defer func() { stop(); cancel() }()
+				r = r.WithContext(ctx)
+			}
 		}
 		if !g.prepareBody(w, r) {
 			return
 		}
+		release, admitted := g.traffic.reserve(w, r, route)
+		if !admitted {
+			return
+		}
+		defer release()
+		gate := g.traffic.upstreams[route.service]
+		permit, allowed := gate.circuit.admit(g.traffic.now())
+		if !allowed {
+			writeError(w, r, http.StatusServiceUnavailable, "CIRCUIT_OPEN")
+			return
+		}
+		attempt := &proxyAttempt{gate: gate, permit: permit, stream: route.stream, now: g.traffic.now}
+		defer attempt.finish(neutral)
+		r = r.WithContext(context.WithValue(r.Context(), attemptKey{}, attempt))
 		proxy := g.proxies[route.service]
 		if route.stream {
 			proxy = g.streamProxies[route.service]
+			w = &streamWriter{ResponseWriter: w, ctx: r.Context(), timeout: g.traffic.config.StreamWriteTimeout}
 		}
 		proxy.ServeHTTP(w, r)
 	}

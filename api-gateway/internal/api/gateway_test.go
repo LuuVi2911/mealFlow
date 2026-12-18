@@ -44,7 +44,7 @@ func TestGatewayPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: allUpstreams(target)})
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: allUpstreams(target), Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -53,10 +56,31 @@ func serve(ctx context.Context) error {
 		}
 		upstreams[service] = upstream
 	}
-	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: upstreams})
+	traffic := api.DefaultTrafficConfig()
+	if raw := os.Getenv("GATEWAY_TRAFFIC_CONFIG"); raw != "" {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&traffic); err != nil {
+			return errors.New("invalid gateway traffic configuration")
+		}
+		if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+			return errors.New("unexpected gateway configuration data")
+		}
+	}
+	if value := os.Getenv("GATEWAY_TRUSTED_PROXIES"); value != "" {
+		for _, raw := range strings.Split(value, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+			if err != nil {
+				return err
+			}
+			traffic.TrustedProxies = append(traffic.TrustedProxies, prefix)
+		}
+	}
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: upstreams, Traffic: &traffic})
 	if err != nil {
 		return err
 	}
+	defer gateway.BeginDrain()
 	address := os.Getenv("GATEWAY_HTTP_ADDR")
 	if address == "" {
 		address = "127.0.0.1:8080"
@@ -77,6 +101,7 @@ func serve(ctx context.Context) error {
 		}
 		return err
 	case <-ctx.Done():
+		gateway.BeginDrain()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {

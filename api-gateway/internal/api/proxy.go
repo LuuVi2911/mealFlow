@@ -64,6 +64,9 @@ func newProxy(service Service, target *url.URL, transport http.RoundTripper, str
 			stripIdentity(request.Out.Header)
 			request.SetXForwarded()
 			identity := info(request.In)
+			if identity.clientIP != "unknown" {
+				request.Out.Header.Set("X-Forwarded-For", identity.clientIP)
+			}
 			request.Out.Header.Set("X-Request-ID", identity.id)
 			request.Out.Header.Set("X-Correlation-ID", identity.correlationID)
 			if identity.token != "" {
@@ -81,6 +84,10 @@ func newProxy(service Service, target *url.URL, transport http.RoundTripper, str
 			identity := info(r)
 			if errors.Is(r.Context().Err(), context.Canceled) {
 				slog.Info("gateway client disconnected", "upstream", service, "requestId", identity.id)
+				return
+			}
+			if stream && errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+				writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED")
 				return
 			}
 			status, code := http.StatusBadGateway, "UPSTREAM_ERROR"
