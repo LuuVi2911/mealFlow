@@ -78,15 +78,20 @@ func StartUser(t *testing.T, ctx context.Context) UserFixture {
 
 // StartRestaurant runs the migration and seed commands through the service CLI,
 // including a second run against the existing fixture.
-func StartRestaurant(t *testing.T, ctx context.Context, database *Database, user UserFixture) string {
+func StartRestaurant(t *testing.T, ctx context.Context, database *Database, user UserFixture, brokers ...string) string {
 	t.Helper()
 	binary := buildService(t, ctx, "restaurant-service")
 	for range 2 {
 		runCLI(t, ctx, binary, "migrate", []string{"RESTAURANT_MIGRATION_DATABASE_URL=" + database.MigrationURL})
 		runCLI(t, ctx, binary, "seed-catalog", []string{"RESTAURANT_DATABASE_URL=" + database.RuntimeURL})
 	}
+	broker := "127.0.0.1:1"
+	if len(brokers) > 0 {
+		broker = strings.Join(brokers, ",")
+	}
 	address := freeAddress(t)
 	startProcess(t, ctx, binary, "serve", address, []string{
+		"RESTAURANT_KAFKA_BROKERS=" + broker,
 		"RESTAURANT_DATABASE_URL=" + database.RuntimeURL,
 		"RESTAURANT_HTTP_ADDR=" + address,
 		"RESTAURANT_JWT_PUBLIC_KEY_FILE=" + user.PublicKeyPath,

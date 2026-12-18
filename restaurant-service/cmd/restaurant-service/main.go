@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -96,6 +98,15 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	brokerConfig := os.Getenv("RESTAURANT_KAFKA_BROKERS")
+	if brokerConfig == "" {
+		brokerConfig = "127.0.0.1:9092"
+	}
+	client, err := messaging.NewKafkaClient(strings.Split(brokerConfig, ","))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
 	address := os.Getenv("RESTAURANT_HTTP_ADDR")
 	if address == "" {
 		address = "127.0.0.1:8083"
@@ -113,6 +124,15 @@ func serve(ctx context.Context) error {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- messaging.NewPublisher(store, client).Run(workerCtx) }()
+	defer func() {
+		stopWorker()
+		if err := <-workerDone; err != nil {
+			slog.Error("restaurant outbox publisher stopped")
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	slog.Info("restaurant HTTP server listening", "service", serviceName, "address", listener.Addr().String())
