@@ -233,6 +233,50 @@ func (a *Archive) ByCorrelation(ctx context.Context, id string, limit int32) ([]
 	return result, err
 }
 
+func (a *Archive) ByCausation(ctx context.Context, id string, limit int32) ([]domain.ArchiveEntry, error) {
+	if id == "" || limit < 1 || limit > 1000 {
+		return nil, errors.New("invalid archive timeline query")
+	}
+	result := []domain.ArchiveEntry{}
+	err := a.store.ReadSnapshot(ctx, func(q *db.Queries) error {
+		rows, err := q.ArchiveByCausation(ctx, db.ArchiveByCausationParams{CausationID: id, PageSize: limit})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			entry, err := archiveEntry(row.EventArchive, row.Conflict)
+			if err != nil {
+				return err
+			}
+			result = append(result, entry)
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (a *Archive) ByEventID(ctx context.Context, id string, limit int32) ([]domain.ArchiveEntry, error) {
+	if id == "" || limit < 1 || limit > 1000 {
+		return nil, errors.New("invalid archive timeline query")
+	}
+	result := []domain.ArchiveEntry{}
+	err := a.store.ReadSnapshot(ctx, func(q *db.Queries) error {
+		rows, err := q.ArchiveByEventID(ctx, db.ArchiveByEventIDParams{EventID: id, PageSize: limit})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			entry, err := archiveEntry(row.EventArchive, row.Conflict)
+			if err != nil {
+				return err
+			}
+			result = append(result, entry)
+		}
+		return nil
+	})
+	return result, err
+}
+
 func archiveEntry(row db.EventArchive, conflict bool) (domain.ArchiveEntry, error) {
 	record := domain.BrokerRecord{Topic: row.Topic, Partition: row.Partition, Offset: row.OffsetNo, Key: row.EventKey, Value: row.EventBytes, Timestamp: row.BrokerTimestamp.Time.UTC()}
 	if err := json.Unmarshal(row.EventHeaders, &record.Headers); err != nil {
