@@ -9,6 +9,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ArchiveConflict struct {
+	Topic     string
+	Partition int32
+	OffsetNo  int64
+	EventID   string
+	Reason    string
+}
+
+type ArchiveLogicalEvent struct {
+	EventID     string
+	EventIDHash []byte
+	Topic       string
+	Partition   int32
+	OffsetNo    int64
+}
+
 type CommandResult struct {
 	ActorID        uuid.UUID
 	Operation      string
@@ -34,6 +50,36 @@ type DraftItem struct {
 	Quantity  int32
 	Note      string
 	OptionIds []byte
+}
+
+type EventArchive struct {
+	Topic             string
+	Partition         int32
+	OffsetNo          int64
+	EventKey          []byte
+	EventBytes        []byte
+	EventHeaders      []byte
+	BrokerTimestamp   pgtype.Timestamptz
+	OccurredAt        pgtype.Timestamptz
+	RecordedAt        pgtype.Timestamptz
+	EventID           pgtype.Text
+	EventType         pgtype.Text
+	EventVersion      pgtype.Int8
+	Producer          pgtype.Text
+	AggregateID       pgtype.Text
+	AggregateVersion  pgtype.Int8
+	OrderID           pgtype.Text
+	PartitionKey      pgtype.Text
+	CorrelationID     pgtype.Text
+	CausationID       pgtype.Text
+	JsonValid         bool
+	ContractValid     bool
+	RouteValid        bool
+	MetadataValid     bool
+	EventIDHash       []byte
+	OrderIDHash       []byte
+	CorrelationIDHash []byte
+	CausationIDHash   []byte
 }
 
 type Order struct {
