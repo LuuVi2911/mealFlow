@@ -25,14 +25,20 @@ func New(pool *pgxpool.Pool) *Store {
 // WithTx allows a use case to coordinate state, history, grants, receipts,
 // command results and outbox writes atomically. No external I/O belongs inside it.
 func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.WithTransaction(ctx, func(tx pgx.Tx) error {
 		return apply(db.New(tx))
 	})
 }
 
+// WithTransaction supports a savepoint for workflow outcomes. The receipt and
+// eventual effect or durable deferral still share the outer transaction.
+func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, apply)
+}
+
 // Ready checks the migrated schema with the runtime database identity.
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events WHERE false")
+	_, err := s.pool.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events, workflow_diagnostics WHERE false")
 	return err
 }
 
