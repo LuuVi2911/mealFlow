@@ -16,24 +16,39 @@ type FoodCategory struct {
 }
 
 type FoodItem struct {
-	ID             uuid.UUID
-	RestaurantID   uuid.UUID
-	MenuID         uuid.UUID
-	CategoryID     uuid.UUID
-	Name           string
-	Description    string
-	UnitPriceMinor int64
-	Currency       string
-	Available      bool
-	Archived       bool
-	Options        []byte
-	Version        int64
+	ID                uuid.UUID
+	RestaurantID      uuid.UUID
+	MenuID            uuid.UUID
+	CategoryID        uuid.UUID
+	Name              string
+	Description       string
+	UnitPriceMinor    int64
+	Currency          string
+	Available         bool
+	Archived          bool
+	Options           []byte
+	Version           int64
+	CreateFingerprint []byte
+	CreateResponse    []byte
 }
 
 type Menu struct {
 	ID           uuid.UUID
 	RestaurantID uuid.UUID
 	Version      int64
+}
+
+type OutboxEvent struct {
+	EventID          uuid.UUID
+	Topic            string
+	PartitionKey     string
+	AggregateID      uuid.UUID
+	AggregateKind    string
+	AggregateVersion int64
+	Ordinal          int32
+	EventBytes       []byte
+	CreatedAt        pgtype.Timestamptz
+	PublishedAt      pgtype.Timestamptz
 }
 
 type Restaurant struct {

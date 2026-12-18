@@ -12,6 +12,7 @@ import (
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
 	"github.com/go-chi/chi/v5"
@@ -20,11 +21,12 @@ import (
 
 type Handler struct {
 	store    *repository.Store
+	catalog  *application.Catalog
 	verifier *auth.Verifier
 }
 
 func NewRouter(store *repository.Store, verifier *auth.Verifier) http.Handler {
-	h := &Handler{store: store, verifier: verifier}
+	h := &Handler{store: store, catalog: application.NewCatalog(store), verifier: verifier}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -32,6 +34,11 @@ func NewRouter(store *repository.Store, verifier *auth.Verifier) http.Handler {
 	router.Get("/restaurants/{id}", h.profile)
 	router.Get("/restaurants/{id}/menu", h.menu)
 	router.Get("/owner/restaurants", h.ownerRestaurants)
+	router.Patch("/owner/restaurants/{id}", h.updateDescription)
+	router.Get("/owner/restaurants/{id}/foods", h.ownerFoods)
+	router.Post("/owner/restaurants/{id}/foods", h.createFood)
+	router.Patch("/owner/restaurants/{id}/foods/{foodId}", h.updateFood)
+	router.Delete("/owner/restaurants/{id}/foods/{foodId}", h.archiveFood)
 	return router
 }
 

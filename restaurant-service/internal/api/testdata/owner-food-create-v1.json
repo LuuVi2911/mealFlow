@@ -1,0 +1,10 @@
+{
+  "foodId": "00000000-0000-4000-8000-000000000610",
+  "categoryId": "00000000-0000-4000-8000-000000000501",
+  "name": "Mushroom bowl",
+  "description": "Synthetic R02 fixture",
+  "unitPriceMinor": 1300,
+  "currency": "EUR",
+  "available": true,
+  "options": []
+}
