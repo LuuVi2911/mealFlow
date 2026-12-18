@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -20,13 +22,21 @@ import (
 )
 
 type Config struct {
-	Verifier  *auth.Verifier
-	Upstreams map[Service]*url.URL
+	Verifier               *auth.Verifier
+	Upstreams              map[Service]*url.URL
+	RequestTimeout         time.Duration
+	StreamHandshakeTimeout time.Duration
+	MaxBodyBytes           int64
+	MaxHeaderBytes         int
 }
 type Gateway struct {
-	verifier *auth.Verifier
-	router   http.Handler
-	proxies  map[Service]*httputil.ReverseProxy
+	verifier       *auth.Verifier
+	router         http.Handler
+	proxies        map[Service]*httputil.ReverseProxy
+	streamProxies  map[Service]*httputil.ReverseProxy
+	requestTimeout time.Duration
+	maxBodyBytes   int64
+	maxHeaderBytes int
 }
 type requestKey struct{}
 type requestInfo struct {
@@ -40,7 +50,24 @@ func NewGateway(config Config) (*Gateway, error) {
 	if config.Verifier == nil {
 		return nil, errors.New("JWT public verifier is required")
 	}
-	g := &Gateway{verifier: config.Verifier, proxies: make(map[Service]*httputil.ReverseProxy)}
+	if config.RequestTimeout == 0 {
+		config.RequestTimeout = 3 * time.Second
+	}
+	if config.StreamHandshakeTimeout == 0 {
+		config.StreamHandshakeTimeout = 3 * time.Second
+	}
+	if config.MaxBodyBytes == 0 {
+		config.MaxBodyBytes = 1 << 20
+	}
+	if config.MaxHeaderBytes == 0 {
+		config.MaxHeaderBytes = 16 << 10
+	}
+	if config.RequestTimeout < 0 || config.StreamHandshakeTimeout < 0 || config.MaxBodyBytes < 0 || config.MaxHeaderBytes < 0 {
+		return nil, errors.New("invalid request or transport limits")
+	}
+	g := &Gateway{verifier: config.Verifier, proxies: make(map[Service]*httputil.ReverseProxy),
+		streamProxies: make(map[Service]*httputil.ReverseProxy), requestTimeout: config.RequestTimeout,
+		maxBodyBytes: config.MaxBodyBytes, maxHeaderBytes: config.MaxHeaderBytes}
 	for _, service := range Services() {
 		target := config.Upstreams[service]
 		if target == nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil ||
@@ -48,7 +75,8 @@ func NewGateway(config Config) (*Gateway, error) {
 			return nil, fmt.Errorf("invalid fixed upstream for %s", service)
 		}
 		copyURL := *target
-		g.proxies[service] = newProxy(&copyURL)
+		g.proxies[service] = newProxy(service, &copyURL, &retryTransport{base: newTransport(config.RequestTimeout, 32)}, false)
+		g.streamProxies[service] = newProxy(service, &copyURL, newTransport(config.StreamHandshakeTimeout, 64), true)
 	}
 	router := chi.NewRouter()
 	router.Use(g.requestBoundary)
@@ -76,6 +104,10 @@ func (g *Gateway) requestBoundary(next http.Handler) http.Handler {
 		}
 		w.Header().Set("X-Request-ID", id)
 		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, requestInfo{id: id, correlationID: correlationID}))
+		if headerSize(r) > g.maxHeaderBytes {
+			writeError(w, r, http.StatusRequestHeaderFieldsTooLarge, "HEADERS_TOO_LARGE")
+			return
+		}
 		// Reject non-canonical and absolute-form targets before any routing decision.
 		if r.URL.IsAbs() || r.URL.Host != "" || r.URL.RawPath != "" || strings.Contains(r.URL.Path, "\\") || path.Clean(r.URL.Path) != r.URL.Path {
 			writeError(w, r, http.StatusBadRequest, "INVALID_ROUTE")
@@ -111,6 +143,11 @@ func bearer(r *http.Request) string {
 
 func (g *Gateway) forward(route policy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !route.stream {
+			ctx, cancel := context.WithTimeout(r.Context(), g.requestTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		if len(route.roles) > 0 {
 			token := bearer(r)
 			claims, err := g.verifier.Verify(token)
@@ -129,32 +166,64 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 			identity.expiresAt = claims.ExpiresAt.Time
 			r = r.WithContext(context.WithValue(r.Context(), requestKey{}, identity))
 		}
-		g.proxies[route.service].ServeHTTP(w, r)
+		if !g.prepareBody(w, r) {
+			return
+		}
+		proxy := g.proxies[route.service]
+		if route.stream {
+			proxy = g.streamProxies[route.service]
+		}
+		proxy.ServeHTTP(w, r)
 	}
 }
 
-func newProxy(target *url.URL) *httputil.ReverseProxy {
-	return &httputil.ReverseProxy{
-		Rewrite: func(request *httputil.ProxyRequest) {
-			request.SetURL(target)
-			stripIdentity(request.Out.Header)
-			request.SetXForwarded()
-			identity := info(request.In)
-			request.Out.Header.Set("X-Request-ID", identity.id)
-			request.Out.Header.Set("X-Correlation-ID", identity.correlationID)
-			if identity.token != "" {
-				request.Out.Header.Set("Authorization", "Bearer "+identity.token)
-			}
-		},
-		ModifyResponse: func(response *http.Response) error {
-			response.Header.Del("X-Request-ID")
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
-			slog.Warn("gateway upstream failure", "requestId", info(r).id)
-			writeError(w, r, http.StatusBadGateway, "UPSTREAM_ERROR")
-		},
+func headerSize(r *http.Request) int {
+	size := len(r.Method) + len(r.URL.RequestURI()) + len(r.Host) + 16
+	for name, values := range r.Header {
+		for _, value := range values {
+			size += len(name) + len(value) + 4
+		}
 	}
+	return size
+}
+
+func (g *Gateway) prepareBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	if r.ContentLength > g.maxBodyBytes {
+		writeError(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
+		return false
+	}
+	if deadline, ok := r.Context().Deadline(); ok {
+		controller := http.NewResponseController(w)
+		if err := controller.SetReadDeadline(deadline); err == nil {
+			defer controller.SetReadDeadline(time.Time{})
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, g.maxBodyBytes+1))
+	_ = r.Body.Close()
+	if err != nil {
+		if errors.Is(r.Context().Err(), context.DeadlineExceeded) || isTimeout(err) {
+			writeError(w, r, http.StatusGatewayTimeout, "REQUEST_TIMEOUT")
+		} else {
+			writeError(w, r, http.StatusBadRequest, "INVALID_BODY")
+		}
+		return false
+	}
+	if int64(len(raw)) > g.maxBodyBytes {
+		writeError(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
+		return false
+	}
+	if len(raw) == 0 {
+		r.Body = http.NoBody
+	} else {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+	}
+	r.ContentLength = int64(len(raw))
+	r.GetBody = nil
+	r.TransferEncoding = nil
+	return true
 }
 
 func stripIdentity(headers http.Header) {
