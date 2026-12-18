@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/LuuVi2911/mealFlow/order-service/internal/domain"
@@ -109,4 +110,37 @@ func toBrokerRecord(record *kgo.Record) domain.BrokerRecord {
 		headers = append(headers, domain.BrokerHeader{Key: []byte(header.Key), Value: header.Value})
 	}
 	return domain.BrokerRecord{Topic: record.Topic, Partition: record.Partition, Offset: record.Offset, Key: record.Key, Value: record.Value, Headers: headers, Timestamp: record.Timestamp}
+}
+
+const WorkflowGroup = "mealflow-order-workflow-v1"
+
+// RunWorkflow restarts from committed partition offsets after recoverable
+// broker or storage failures. The inbox commits receipts before acknowledgment.
+func RunWorkflow(ctx context.Context, brokers, topics []string, handle RecordHandler) error {
+	delay := defaultPollInterval
+	for ctx.Err() == nil {
+		consumer, err := NewConsumer(brokers, WorkflowGroup, topics, handle)
+		if err != nil {
+			return err
+		}
+		for ctx.Err() == nil {
+			count, err := consumer.PollOnce(ctx, 32)
+			if count > 0 {
+				delay = defaultPollInterval
+			}
+			if err != nil {
+				break
+			}
+		}
+		consumer.Close()
+		if ctx.Err() != nil {
+			return nil
+		}
+		slog.Warn("workflow consumer retry scheduled", "retryAfter", delay)
+		if !wait(ctx, jitter(delay)) {
+			return nil
+		}
+		delay = min(delay*2, maxRetryDelay)
+	}
+	return nil
 }
