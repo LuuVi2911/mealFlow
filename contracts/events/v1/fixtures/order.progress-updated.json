@@ -1,0 +1,20 @@
+{
+  "eventId": "evt-order.progress-updated",
+  "eventType": "order.progress-updated",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 5,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-restaurant.food-ready",
+  "payload": {
+    "customerId": "usr-42",
+    "orderVersion": 5,
+    "orderStatus": "READY_FOR_PICKUP",
+    "kitchenStatus": "READY",
+    "deliveryStatus": "DRIVER_ASSIGNED"
+  },
+  "orderId": "ord-42"
+}

@@ -1,0 +1,22 @@
+{
+  "eventId": "evt-order.delivered",
+  "eventType": "order.delivered",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "order-service",
+  "aggregateId": "ord-42",
+  "aggregateVersion": 8,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-delivery.completed",
+  "payload": {
+    "restaurantId": "r1",
+    "items": [
+      {
+        "foodId": "f1",
+        "quantity": 2
+      }
+    ]
+  },
+  "orderId": "ord-42"
+}

@@ -1,9 +1,9 @@
 GO_VERSION := 1.27.5
 SQLC_VERSION := v1.30.0
 MIGRATE_VERSION := v4.19.0
-MODULES := api-gateway user-service order-service payment-service restaurant-service delivery-service notification-service search-service
+MODULES := contracts api-gateway user-service order-service payment-service restaurant-service delivery-service notification-service search-service
 
-.PHONY: format check-format test vet check tools
+.PHONY: format check-format test vet build check tools
 
 format:
 	@set -e; for module in $(MODULES); do (cd "$$module" && go fmt ./...); done
@@ -20,7 +20,10 @@ test:
 vet:
 	@set -e; for module in $(MODULES); do (cd "$$module" && GOWORK=off go vet ./...); done
 
-check: check-format test vet
+build:
+	@set -e; for module in $(MODULES); do (cd "$$module" && GOWORK=off go build -o /dev/null ./...); done
+
+check: check-format test vet build
 
 tools:
 	go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)

@@ -51,4 +51,4 @@ docker compose --env-file .env config --quiet
 make check
 ```
 
-`make format` formats all modules when intentionally requested. `make check` checks formatting, tests and vet independently within each service module. Stop local dependencies with `docker compose --env-file .env stop user-db kafka` and preserve volumes.
+`make format` formats all modules when intentionally requested. `make check` checks formatting, tests, vet and compilation independently within each service module. Stop local dependencies with `docker compose --env-file .env stop user-db kafka` and preserve volumes.

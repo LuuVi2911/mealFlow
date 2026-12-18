@@ -1,0 +1,1245 @@
+{
+  "user.registered": {
+    "producer": "user-service",
+    "topic": "mealflow.user.events.v1",
+    "consumer": "archive",
+    "orderRelated": false,
+    "keyField": "userId",
+    "aggregateField": "userId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "CUSTOMER",
+            "RESTAURANT_OWNER",
+            "DRIVER"
+          ]
+        }
+      },
+      "required": [
+        "userId",
+        "role"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.profile-updated": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "search-service",
+    "orderRelated": false,
+    "keyField": "restaurantId",
+    "aggregateField": "restaurantId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "pickupId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "zone": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "pickupId",
+            "zone"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "restaurantId",
+        "sourceVersion",
+        "archived",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "food-item.created": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "search-service",
+    "orderRelated": false,
+    "keyField": "restaurantId",
+    "aggregateField": "foodId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "foodId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "unitPriceMinor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "currency": {
+              "type": "string",
+              "minLength": 1
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "categoryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "unitPriceMinor",
+            "currency",
+            "available",
+            "categoryId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "restaurantId",
+        "foodId",
+        "sourceVersion",
+        "archived",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "food-item.updated": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "search-service",
+    "orderRelated": false,
+    "keyField": "restaurantId",
+    "aggregateField": "foodId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "foodId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "unitPriceMinor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "currency": {
+              "type": "string",
+              "minLength": 1
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "categoryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "unitPriceMinor",
+            "currency",
+            "available",
+            "categoryId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "restaurantId",
+        "foodId",
+        "sourceVersion",
+        "archived",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "food-item.archived": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "search-service",
+    "orderRelated": false,
+    "keyField": "restaurantId",
+    "aggregateField": "foodId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "foodId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "unitPriceMinor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "currency": {
+              "type": "string",
+              "minLength": 1
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "categoryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "unitPriceMinor",
+            "currency",
+            "available",
+            "categoryId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "restaurantId",
+        "foodId",
+        "sourceVersion",
+        "archived",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.draft-expired": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "archive",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "orderVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "reason",
+        "orderVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.cancelled": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "archive",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "orderVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "reason",
+        "orderVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.payment-requested": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "payment-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "attemptId",
+        "amountMinor",
+        "currency"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "payment.authorized": {
+    "producer": "payment-service",
+    "topic": "mealflow.payment.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "paymentId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "paymentId",
+        "attemptId",
+        "amountMinor",
+        "currency",
+        "resultCode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "payment.failed": {
+    "producer": "payment-service",
+    "topic": "mealflow.payment.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "paymentId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "paymentId",
+        "attemptId",
+        "amountMinor",
+        "currency",
+        "resultCode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.restaurant-requested": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "restaurant-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "foodId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "optionId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "optionId",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "foodId",
+              "name",
+              "quantity",
+              "options"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "restaurantNote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "restaurantId",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.ticket-created": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "notification-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "responseDeadline": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ownerUserId",
+        "responseDeadline"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.order-accepted": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ticketVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.order-rejected": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ticketVersion",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.preparation-started": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ticketVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.food-ready": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ticketVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "restaurant.ticket-cancelled": {
+    "producer": "restaurant-service",
+    "topic": "mealflow.restaurant.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "ticketId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "ticketId",
+        "restaurantId",
+        "ticketVersion",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.delivery-requested": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "delivery-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "pickupId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pickupZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destinationZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deliveryRef": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "pickupId",
+        "pickupZone",
+        "destinationZone",
+        "routeVersion",
+        "deliveryRef"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.offer-created": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "notification-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "offerId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "offerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pickupZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destinationZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "offerId",
+        "driverId",
+        "pickupZone",
+        "destinationZone",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.driver-assigned": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "deliveryId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "deliveryId",
+        "driverId",
+        "assignmentId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.pickup-authorized": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "delivery-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "deliveryId",
+        "assignmentId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.order-picked-up": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "deliveryId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "deliveryId",
+        "driverId",
+        "assignmentId",
+        "deliveryVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.started": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "deliveryId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "deliveryId",
+        "driverId",
+        "assignmentId",
+        "deliveryVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.completed": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "deliveryId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "deliveryId",
+        "driverId",
+        "assignmentId",
+        "deliveryVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "delivery.failed": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "order-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "deliveryId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pickupOccurred": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deliveryId",
+        "stage",
+        "reason",
+        "pickupOccurred"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.kitchen-cancellation-requested": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "restaurant-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticketId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "restaurantId",
+        "ticketId",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.progress-updated": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "notification-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "orderVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "orderStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kitchenStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "customerId",
+        "orderVersion",
+        "orderStatus"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "order.delivered": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "search-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "foodId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "foodId",
+              "quantity"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "restaurantId",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "notification.created": {
+    "producer": "notification-service",
+    "topic": "mealflow.notification.events.v1",
+    "consumer": "archive",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "notificationId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "notificationId",
+        "channel",
+        "resultCode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "notification.delivery-succeeded": {
+    "producer": "notification-service",
+    "topic": "mealflow.notification.events.v1",
+    "consumer": "archive",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "notificationId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "notificationId",
+        "channel",
+        "resultCode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "notification.delivery-failed": {
+    "producer": "notification-service",
+    "topic": "mealflow.notification.events.v1",
+    "consumer": "archive",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "notificationId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "notificationId",
+        "channel",
+        "resultCode"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

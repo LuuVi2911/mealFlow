@@ -1,0 +1,18 @@
+{
+  "eventId": "evt-notification.created",
+  "eventType": "notification.created",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "notification-service",
+  "aggregateId": "notif-42",
+  "aggregateVersion": 1,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-order.progress-updated",
+  "payload": {
+    "notificationId": "notif-42",
+    "channel": "IN_APP",
+    "resultCode": "CREATED"
+  },
+  "orderId": "ord-42"
+}

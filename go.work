@@ -1,6 +1,7 @@
 go 1.27.5
 
 use (
+	./contracts
 	./api-gateway
 	./user-service
 	./order-service

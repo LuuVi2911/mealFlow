@@ -1,0 +1,19 @@
+{
+  "eventId": "evt-restaurant.ticket-cancelled",
+  "eventType": "restaurant.ticket-cancelled",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "restaurant-service",
+  "aggregateId": "ticket-42",
+  "aggregateVersion": 4,
+  "partitionKey": "ord-42",
+  "correlationId": "corr-42",
+  "causationId": "evt-restaurant.ticket-created",
+  "payload": {
+    "ticketId": "ticket-42",
+    "restaurantId": "r1",
+    "ticketVersion": 4,
+    "reason": "DELIVERY_FAILED"
+  },
+  "orderId": "ord-42"
+}
