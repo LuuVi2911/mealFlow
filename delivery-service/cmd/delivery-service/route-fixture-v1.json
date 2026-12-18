@@ -1,0 +1,26 @@
+{
+  "routeVersion": 1,
+  "currency": "EUR",
+  "locations": [
+    {"id": "REST_01", "zone": "A", "kind": "PICKUP"},
+    {"id": "HOME_01", "zone": "A", "kind": "DESTINATION"},
+    {"id": "HOME_02", "zone": "B", "kind": "DESTINATION"},
+    {"id": "HOME_03", "zone": "C", "kind": "DESTINATION"}
+  ],
+  "routes": [
+    {
+      "fromZone": "A",
+      "toZone": "A",
+      "distanceMeters": 1000,
+      "feeMinor": 250,
+      "estimatedMinutes": 8
+    },
+    {
+      "fromZone": "A",
+      "toZone": "B",
+      "distanceMeters": 3000,
+      "feeMinor": 450,
+      "estimatedMinutes": 15
+    }
+  ]
+}
