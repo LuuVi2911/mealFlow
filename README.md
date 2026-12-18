@@ -43,12 +43,35 @@ docker compose --env-file .env --profile kafka-ui up -d --wait
 docker compose --env-file .env --profile elasticsearch up -d --wait
 ```
 
-Run the foundation acceptance check, or run the module checks without any database dependencies at this stage.
+Run the foundation acceptance check and module checks. User integration tests use disposable PostgreSQL containers and the local Kafka broker. Provision the User event topic and keep Docker running.
 
 ```bash
 docker compose --env-file .env config --quiet
 ./scripts/verify-local-bootstrap.sh
+./scripts/bootstrap-user-topic.sh
 make check
 ```
 
 `make format` formats all modules when intentionally requested. `make check` checks formatting, tests, vet and compilation independently within each service module. Stop local dependencies with `docker compose --env-file .env stop user-db kafka` and preserve volumes.
+
+## Run User and Gateway locally
+
+Start PostgreSQL and Kafka, bootstrap the User runtime role and topic, and generate a local JWT key pair:
+
+```bash
+docker compose --env-file .env up -d --wait user-db kafka
+./scripts/bootstrap-local-db.sh user
+./scripts/bootstrap-user-topic.sh
+./scripts/generate-local-jwt-keys.sh
+```
+
+Configure `USER_MIGRATION_DATABASE_URL` privately with the User database admin credentials and `USER_DATABASE_URL` with the User runtime credentials. These are PostgreSQL connection URLs to the local mapped port. Run migrations using `cd user-service && go run ./cmd/user-service migrate`. For optional synthetic privileged accounts, configure the four invitation token variables `USER_OWNER_INVITATION_TOKEN`, `USER_OWNER_2_INVITATION_TOKEN`, `USER_DRIVER_A_INVITATION_TOKEN`, and `USER_DRIVER_B_INVITATION_TOKEN` with separate private random values of at least 32 bytes, then run `go run ./cmd/user-service seed-invitations` from that module. Keep invitation values private and preserve them if seeding again.
+
+Launch User from its module with `USER_JWT_PRIVATE_KEY_FILE` pointing to the generated `.local/keys/user-private.pem` file. Launch Gateway from its module with `GATEWAY_JWT_PUBLIC_KEY_FILE` pointing to `.local/keys/user-public.pem`.
+
+| Application | Command from its module | Default address |
+|---|---|---|
+| User | `go run ./cmd/user-service` | `127.0.0.1:8081` |
+| Gateway | `go run ./cmd/api-gateway` | `127.0.0.1:8080` |
+
+`USER_KAFKA_BROKERS` defaults to `127.0.0.1:9092`. Registration commits an outbox event locally even during broker downtime. The elected publisher retries pending records after Kafka recovers. Gateway forwards public registration and login requests to User; protected routes require a valid access token and an allowed role. Downstream business services will be implemented in later steps.
