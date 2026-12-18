@@ -1,0 +1,12 @@
+go 1.27.5
+
+use (
+	./api-gateway
+	./user-service
+	./order-service
+	./payment-service
+	./restaurant-service
+	./delivery-service
+	./notification-service
+	./search-service
+)

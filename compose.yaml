@@ -1,0 +1,172 @@
+name: mealflow
+
+x-postgres: &postgres
+  image: postgres:17.6-alpine
+  profiles: [postgres]
+  healthcheck:
+    test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  user-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${USER_DB_NAME}
+      POSTGRES_USER: ${USER_DB_ADMIN_USER:?Set USER_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${USER_DB_ADMIN_PASSWORD:?Set USER_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${USER_DB_USER:?Set USER_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${USER_DB_PASSWORD:?Set USER_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${USER_DB_PORT}:5432"
+    volumes:
+      - user-data:/var/lib/postgresql/data
+
+  order-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${ORDER_DB_NAME}
+      POSTGRES_USER: ${ORDER_DB_ADMIN_USER:?Set ORDER_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_ADMIN_PASSWORD:?Set ORDER_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${ORDER_DB_USER:?Set ORDER_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${ORDER_DB_PASSWORD:?Set ORDER_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${ORDER_DB_PORT}:5432"
+    volumes:
+      - order-data:/var/lib/postgresql/data
+
+  payment-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${PAYMENT_DB_NAME}
+      POSTGRES_USER: ${PAYMENT_DB_ADMIN_USER:?Set PAYMENT_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${PAYMENT_DB_ADMIN_PASSWORD:?Set PAYMENT_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${PAYMENT_DB_USER:?Set PAYMENT_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${PAYMENT_DB_PORT}:5432"
+    volumes:
+      - payment-data:/var/lib/postgresql/data
+
+  restaurant-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${RESTAURANT_DB_NAME}
+      POSTGRES_USER: ${RESTAURANT_DB_ADMIN_USER:?Set RESTAURANT_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${RESTAURANT_DB_ADMIN_PASSWORD:?Set RESTAURANT_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${RESTAURANT_DB_USER:?Set RESTAURANT_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${RESTAURANT_DB_PASSWORD:?Set RESTAURANT_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${RESTAURANT_DB_PORT}:5432"
+    volumes:
+      - restaurant-data:/var/lib/postgresql/data
+
+  delivery-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${DELIVERY_DB_NAME}
+      POSTGRES_USER: ${DELIVERY_DB_ADMIN_USER:?Set DELIVERY_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${DELIVERY_DB_ADMIN_PASSWORD:?Set DELIVERY_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${DELIVERY_DB_USER:?Set DELIVERY_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${DELIVERY_DB_PASSWORD:?Set DELIVERY_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${DELIVERY_DB_PORT}:5432"
+    volumes:
+      - delivery-data:/var/lib/postgresql/data
+
+  notification-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${NOTIFICATION_DB_NAME}
+      POSTGRES_USER: ${NOTIFICATION_DB_ADMIN_USER:?Set NOTIFICATION_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_ADMIN_PASSWORD:?Set NOTIFICATION_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${NOTIFICATION_DB_USER:?Set NOTIFICATION_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${NOTIFICATION_DB_PORT}:5432"
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+
+  search-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: ${SEARCH_DB_NAME}
+      POSTGRES_USER: ${SEARCH_DB_ADMIN_USER:?Set SEARCH_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${SEARCH_DB_ADMIN_PASSWORD:?Set SEARCH_DB_ADMIN_PASSWORD}
+      MEALFLOW_DB_USER: ${SEARCH_DB_USER:?Set SEARCH_DB_USER}
+      MEALFLOW_DB_PASSWORD: ${SEARCH_DB_PASSWORD:?Set SEARCH_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${SEARCH_DB_PORT}:5432"
+    volumes:
+      - search-data:/var/lib/postgresql/data
+
+  kafka:
+    image: apache/kafka:4.1.1
+    profiles: [kafka, kafka-ui]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: BROKER://:29092,CONTROLLER://:29093,HOST://:9092
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:29092,HOST://127.0.0.1:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:29092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    profiles: [kafka-ui]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: mealflow-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8085}:8080"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.0
+    profiles: [elasticsearch]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:${ELASTICSEARCH_PORT:-9200}:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health?wait_for_status=yellow"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  user-data:
+  order-data:
+  payment-data:
+  restaurant-data:
+  delivery-data:
+  notification-data:
+  search-data:
+  kafka-data:
+  elasticsearch-data:
