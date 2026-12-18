@@ -1,0 +1,186 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/LuuVi2911/mealFlow/order-service/internal/domain"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/repository/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Store owns only the Order database.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+// WithTx allows a use case to coordinate state, history, grants, receipts,
+// command results and outbox writes atomically. No external I/O belongs inside it.
+func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return apply(db.New(tx))
+	})
+}
+
+// Ready checks the migrated schema with the runtime database identity.
+func (s *Store) Ready(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events WHERE false")
+	return err
+}
+
+func CreateDraft(ctx context.Context, q *db.Queries, identity domain.DraftIdentity) (db.Order, error) {
+	at, err := q.DatabaseClock(ctx)
+	if err != nil {
+		return db.Order{}, fmt.Errorf("read draft creation clock: %w", err)
+	}
+	draft, err := domain.NewDraft(identity, at.Time)
+	if err != nil {
+		return db.Order{}, err
+	}
+	row, err := q.CreateOrder(ctx, db.CreateOrderParams{
+		ID:            draft.ID,
+		CustomerID:    draft.CustomerID,
+		RestaurantID:  NullableUUID(draft.RestaurantID),
+		CreatedAt:     timestamp(draft.CreatedAt),
+		ExpiresAt:     timestamp(draft.ExpiresAt),
+		CorrelationID: draft.CorrelationID,
+	})
+	if err != nil {
+		return db.Order{}, fmt.Errorf("insert draft: %w", err)
+	}
+	if err := appendHistory(ctx, q, draft, "create", "", "", draft.CreatedAt); err != nil {
+		return db.Order{}, err
+	}
+	return row, nil
+}
+
+type AppliedTransition struct {
+	domain.Result
+	OccurredAt time.Time
+	GrantID    uuid.UUID
+}
+
+// ApplyLocked requires q to belong to the transaction holding the order row
+// lock. The clock comes from PostgreSQL after the lock, not the event or caller.
+func ApplyLocked(ctx context.Context, q *db.Queries, row db.Order, transition domain.Transition) (AppliedTransition, error) {
+	at, err := q.DatabaseClock(ctx)
+	if err != nil {
+		return AppliedTransition{}, fmt.Errorf("read locked order clock: %w", err)
+	}
+	transition.At = at.Time.UTC()
+	result, err := domain.Apply(State(row), transition)
+	if err != nil {
+		return AppliedTransition{Result: result, OccurredAt: transition.At}, err
+	}
+	applied := AppliedTransition{Result: result, OccurredAt: transition.At}
+	if !result.Changed {
+		return applied, nil
+	}
+	next := result.State
+	updated, err := q.UpdateOrderState(ctx, db.UpdateOrderStateParams{
+		ID:                         row.ID,
+		ExpectedVersion:            row.Version,
+		Status:                     string(next.Status),
+		Version:                    next.Version,
+		PaymentAttemptID:           NullableUUID(next.PaymentAttemptID),
+		TicketID:                   NullableUUID(next.TicketID),
+		DeliveryID:                 NullableUUID(next.DeliveryID),
+		AssignmentID:               NullableUUID(next.AssignmentID),
+		KitchenStatus:              NullableText(string(next.KitchenStatus)),
+		DeliveryStatus:             NullableText(string(next.DeliveryStatus)),
+		KitchenCancellationPending: next.KitchenCancellationPending,
+		ReviewRequired:             next.ReviewRequired,
+	})
+	if err != nil {
+		return AppliedTransition{}, fmt.Errorf("apply order transition: %w", err)
+	}
+	applied.State = State(updated)
+	if err := appendHistory(ctx, q, applied.State, string(transition.Kind), transition.CauseEventID, transition.Reason, transition.At); err != nil {
+		return AppliedTransition{}, err
+	}
+	if !result.HasEvent(domain.PickupAuthorized) {
+		return applied, nil
+	}
+	grantID, err := uuid.NewRandom()
+	if err != nil {
+		return AppliedTransition{}, fmt.Errorf("create pickup grant ID: %w", err)
+	}
+	if err := q.InsertPickupGrant(ctx, db.InsertPickupGrantParams{
+		ID:           grantID,
+		OrderID:      next.ID,
+		DeliveryID:   next.DeliveryID,
+		AssignmentID: next.AssignmentID,
+		OrderVersion: next.Version,
+		AuthorizedAt: at,
+	}); err != nil {
+		return AppliedTransition{}, fmt.Errorf("persist pickup grant: %w", err)
+	}
+	applied.GrantID = grantID
+	return applied, nil
+}
+
+func appendHistory(ctx context.Context, q *db.Queries, state domain.State, cause, eventID, reason string, at time.Time) error {
+	if err := q.InsertHistory(ctx, db.InsertHistoryParams{
+		OrderID:        state.ID,
+		Version:        state.Version,
+		OrderStatus:    string(state.Status),
+		KitchenStatus:  NullableText(string(state.KitchenStatus)),
+		DeliveryStatus: NullableText(string(state.DeliveryStatus)),
+		Cause:          cause,
+		CauseEventID:   NullableText(eventID),
+		Reason:         reason,
+		OccurredAt:     timestamp(at),
+	}); err != nil {
+		return fmt.Errorf("append order history: %w", err)
+	}
+	return nil
+}
+
+// State maps an Order database record to the transport-independent aggregate.
+func State(row db.Order) domain.State {
+	return domain.State{
+		ID:                         row.ID,
+		CustomerID:                 row.CustomerID,
+		RestaurantID:               UUID(row.RestaurantID),
+		CorrelationID:              row.CorrelationID,
+		Status:                     domain.Status(row.Status),
+		Version:                    row.Version,
+		CreatedAt:                  row.CreatedAt.Time.UTC(),
+		ExpiresAt:                  row.ExpiresAt.Time.UTC(),
+		PaymentAttemptID:           UUID(row.PaymentAttemptID),
+		TicketID:                   UUID(row.TicketID),
+		DeliveryID:                 UUID(row.DeliveryID),
+		AssignmentID:               UUID(row.AssignmentID),
+		KitchenStatus:              domain.KitchenStatus(row.KitchenStatus.String),
+		DeliveryStatus:             domain.DeliveryStatus(row.DeliveryStatus.String),
+		KitchenCancellationPending: row.KitchenCancellationPending,
+		ReviewRequired:             row.ReviewRequired,
+	}
+}
+
+func NullableUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: id != uuid.Nil}
+}
+
+func UUID(id pgtype.UUID) uuid.UUID {
+	if !id.Valid {
+		return uuid.Nil
+	}
+	return uuid.UUID(id.Bytes)
+}
+
+func NullableText(value string) pgtype.Text {
+	return pgtype.Text{String: value, Valid: value != ""}
+}
+
+func timestamp(at time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: at, Valid: true}
+}
