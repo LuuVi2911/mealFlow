@@ -46,3 +46,11 @@ func ValidatePassword(password string) error {
 	}
 	return nil
 }
+
+var ErrBadCredentials = errors.New("invalid credentials")
+
+type Credentials struct {
+	ID           uuid.UUID
+	Role         Role
+	PasswordHash string
+}

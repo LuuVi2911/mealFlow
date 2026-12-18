@@ -20,10 +20,11 @@ const maxAuthBody = 64 * 1024
 
 type Handler struct {
 	registration *application.Registration
+	login        *application.Login
 }
 
-func NewRouter(registration *application.Registration, ready func(context.Context) error) http.Handler {
-	handler := &Handler{registration: registration}
+func NewRouter(registration *application.Registration, login *application.Login, ready func(context.Context) error) http.Handler {
+	handler := &Handler{registration: registration, login: login}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -37,6 +38,7 @@ func NewRouter(registration *application.Registration, ready func(context.Contex
 		w.WriteHeader(http.StatusNoContent)
 	})
 	router.Post("/auth/register", handler.register)
+	router.Post("/auth/login", handler.authenticate)
 	return router
 }
 
@@ -141,6 +143,33 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusConflict, "EMAIL_CONFLICT")
 	default:
 		slog.Error("registration failed", "requestId", ids.requestID)
+		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")
+	}
+}
+
+type loginRequest struct {
+	Email    *string `json:"email"`
+	Password *string `json:"password"`
+}
+
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) {
+	var input loginRequest
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if input.Email == nil || input.Password == nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST")
+		return
+	}
+	result, err := h.login.Authenticate(r.Context(), *input.Email, *input.Password)
+	switch {
+	case err == nil:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, result)
+	case errors.Is(err, domain.ErrBadCredentials):
+		writeError(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	default:
+		slog.Error("login failed", "requestId", requestIDs(r).requestID)
 		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")
 	}
 }

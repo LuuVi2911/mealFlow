@@ -41,8 +41,16 @@ func serve(ctx context.Context) error {
 	}
 	defer listener.Close()
 	registration := application.NewRegistration(store)
+	key, err := application.LoadPrivateKey(os.Getenv("USER_JWT_PRIVATE_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	login, err := application.NewLogin(store, key, time.Now)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
-		Handler:           api.NewRouter(registration, store.Ready),
+		Handler:           api.NewRouter(registration, login, store.Ready),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024,
 	}
