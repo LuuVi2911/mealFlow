@@ -20,6 +20,7 @@ type Database struct {
 	Admin        *pgxpool.Pool
 	Runtime      *pgxpool.Pool
 	MigrationURL string
+	RuntimeURL   string
 }
 
 func NewDatabase(t *testing.T, ctx context.Context) *Database {
@@ -69,5 +70,5 @@ func NewDatabase(t *testing.T, ctx context.Context) *Database {
 	if err := runtime.Ping(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return &Database{Store: repository.New(runtime), Admin: admin, Runtime: runtime, MigrationURL: dsn}
+	return &Database{Store: repository.New(runtime), Admin: admin, Runtime: runtime, MigrationURL: dsn, RuntimeURL: runtimeURL.String()}
 }
