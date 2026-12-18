@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/application"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/messaging"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/repository"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func serve(ctx context.Context) error {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	dsn := os.Getenv("ORDER_DATABASE_URL")
+	if dsn == "" {
+		return errors.New("missing ORDER_DATABASE_URL")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return err
+	}
+	cfg.MaxConns = min(cfg.MaxConns, 8)
+	cfg.MinConns = min(cfg.MinConns, cfg.MaxConns)
+	pool, err := pgxpool.NewWithConfig(startup, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	store := repository.New(pool)
+	if err := store.Ready(startup); err != nil {
+		return err
+	}
+	publicKey, err := auth.LoadPublicKey(os.Getenv("ORDER_JWT_PUBLIC_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(publicKey, time.Now)
+	if err != nil {
+		return err
+	}
+	brokers := os.Getenv("ORDER_KAFKA_BROKERS")
+	if brokers == "" {
+		brokers = "127.0.0.1:9092"
+	}
+	kafka, err := messaging.NewKafkaClient(strings.Split(brokers, ","))
+	if err != nil {
+		return err
+	}
+	defer kafka.Close()
+	address := os.Getenv("ORDER_HTTP_ADDR")
+	if address == "" {
+		address = "127.0.0.1:8082"
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	drafts := application.NewDrafts(store, nil)
+	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	workersDone := make(chan error, 2)
+	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
+	go func() { workersDone <- messaging.NewPublisher(store, kafka).Run(workerCtx) }()
+	defer func() {
+		stopWorkers()
+		for range 2 {
+			if err := <-workersDone; err != nil {
+				slog.Error("order worker stopped")
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	slog.Info("order HTTP server listening", "service", serviceName, "address", listener.Addr().String())
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			closeErr := server.Close()
+			<-done
+			return errors.Join(err, closeErr)
+		}
+		err := <-done
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

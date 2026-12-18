@@ -41,7 +41,12 @@ func CreateDraft(ctx context.Context, q *db.Queries, identity domain.DraftIdenti
 	if err != nil {
 		return db.Order{}, fmt.Errorf("read draft creation clock: %w", err)
 	}
-	draft, err := domain.NewDraft(identity, at.Time)
+	return CreateDraftAt(ctx, q, identity, at.Time)
+}
+
+// CreateDraftAt uses the single timestamp captured by the use case.
+func CreateDraftAt(ctx context.Context, q *db.Queries, identity domain.DraftIdentity, at time.Time) (db.Order, error) {
+	draft, err := domain.NewDraft(identity, at)
 	if err != nil {
 		return db.Order{}, err
 	}
@@ -49,14 +54,14 @@ func CreateDraft(ctx context.Context, q *db.Queries, identity domain.DraftIdenti
 		ID:            draft.ID,
 		CustomerID:    draft.CustomerID,
 		RestaurantID:  NullableUUID(draft.RestaurantID),
-		CreatedAt:     timestamp(draft.CreatedAt),
-		ExpiresAt:     timestamp(draft.ExpiresAt),
+		CreatedAt:     Timestamp(draft.CreatedAt),
+		ExpiresAt:     Timestamp(draft.ExpiresAt),
 		CorrelationID: draft.CorrelationID,
 	})
 	if err != nil {
 		return db.Order{}, fmt.Errorf("insert draft: %w", err)
 	}
-	if err := appendHistory(ctx, q, draft, "create", "", "", draft.CreatedAt); err != nil {
+	if err := AppendHistory(ctx, q, draft, "create", "", "", draft.CreatedAt); err != nil {
 		return db.Order{}, err
 	}
 	return row, nil
@@ -75,7 +80,12 @@ func ApplyLocked(ctx context.Context, q *db.Queries, row db.Order, transition do
 	if err != nil {
 		return AppliedTransition{}, fmt.Errorf("read locked order clock: %w", err)
 	}
-	transition.At = at.Time.UTC()
+	return ApplyLockedAt(ctx, q, row, transition, at.Time)
+}
+
+// ApplyLockedAt uses the clock captured after acquiring the order lock.
+func ApplyLockedAt(ctx context.Context, q *db.Queries, row db.Order, transition domain.Transition, at time.Time) (AppliedTransition, error) {
+	transition.At = at.UTC()
 	result, err := domain.Apply(State(row), transition)
 	if err != nil {
 		return AppliedTransition{Result: result, OccurredAt: transition.At}, err
@@ -103,7 +113,7 @@ func ApplyLocked(ctx context.Context, q *db.Queries, row db.Order, transition do
 		return AppliedTransition{}, fmt.Errorf("apply order transition: %w", err)
 	}
 	applied.State = State(updated)
-	if err := appendHistory(ctx, q, applied.State, string(transition.Kind), transition.CauseEventID, transition.Reason, transition.At); err != nil {
+	if err := AppendHistory(ctx, q, applied.State, string(transition.Kind), transition.CauseEventID, transition.Reason, transition.At); err != nil {
 		return AppliedTransition{}, err
 	}
 	if !result.HasEvent(domain.PickupAuthorized) {
@@ -119,7 +129,7 @@ func ApplyLocked(ctx context.Context, q *db.Queries, row db.Order, transition do
 		DeliveryID:   next.DeliveryID,
 		AssignmentID: next.AssignmentID,
 		OrderVersion: next.Version,
-		AuthorizedAt: at,
+		AuthorizedAt: Timestamp(transition.At),
 	}); err != nil {
 		return AppliedTransition{}, fmt.Errorf("persist pickup grant: %w", err)
 	}
@@ -127,7 +137,7 @@ func ApplyLocked(ctx context.Context, q *db.Queries, row db.Order, transition do
 	return applied, nil
 }
 
-func appendHistory(ctx context.Context, q *db.Queries, state domain.State, cause, eventID, reason string, at time.Time) error {
+func AppendHistory(ctx context.Context, q *db.Queries, state domain.State, cause, eventID, reason string, at time.Time) error {
 	if err := q.InsertHistory(ctx, db.InsertHistoryParams{
 		OrderID:        state.ID,
 		Version:        state.Version,
@@ -137,7 +147,7 @@ func appendHistory(ctx context.Context, q *db.Queries, state domain.State, cause
 		Cause:          cause,
 		CauseEventID:   NullableText(eventID),
 		Reason:         reason,
-		OccurredAt:     timestamp(at),
+		OccurredAt:     Timestamp(at),
 	}); err != nil {
 		return fmt.Errorf("append order history: %w", err)
 	}
@@ -181,6 +191,11 @@ func NullableText(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
 }
 
-func timestamp(at time.Time) pgtype.Timestamptz {
+func Timestamp(at time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: at, Valid: true}
+}
+
+// ReadSnapshot keeps a detail or history read consistent across related tables.
+func (s *Store) ReadSnapshot(ctx context.Context, read func(*db.Queries) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return read(db.New(tx)) })
 }

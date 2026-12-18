@@ -1,0 +1,6 @@
+{
+  "restaurantId": "00000000-0000-4000-8000-000000000301",
+  "items": [{"foodId":"00000000-0000-4000-8000-000000000601","quantity":2,"note":"No onions","optionIds":[]}],
+  "restaurantNote": "Extra sauce",
+  "delivery": {"method":"HOME_DELIVERY","destinationId":"HOME_02","instructions":"Ring once"}
+}
