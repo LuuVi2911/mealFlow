@@ -142,17 +142,20 @@ type OutboxEvent struct {
 }
 
 type PendingEvent struct {
-	ConsumerName  string
-	EventID       string
-	OrderID       uuid.UUID
-	Dependency    string
-	EventBytes    []byte
-	Topic         string
-	Partition     int32
-	OffsetNo      int64
-	Attempts      int32
-	NextAttemptAt pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	ConsumerName    string
+	EventID         string
+	OrderID         uuid.UUID
+	Dependency      string
+	EventBytes      []byte
+	Topic           string
+	Partition       int32
+	OffsetNo        int64
+	Attempts        int32
+	NextAttemptAt   pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	EventKey        []byte
+	EventHeaders    []byte
+	BrokerTimestamp pgtype.Timestamptz
 }
 
 type PickupGrant struct {
@@ -168,4 +171,19 @@ type ProcessedEvent struct {
 	ConsumerName string
 	EventID      string
 	ProcessedAt  pgtype.Timestamptz
+}
+
+type WorkflowDiagnostic struct {
+	ConsumerName    string
+	Topic           string
+	Partition       int32
+	OffsetNo        int64
+	EventID         pgtype.Text
+	OrderID         pgtype.Text
+	EventKey        []byte
+	EventBytes      []byte
+	EventHeaders    []byte
+	BrokerTimestamp pgtype.Timestamptz
+	Reason          string
+	RecordedAt      pgtype.Timestamptz
 }

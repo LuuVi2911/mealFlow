@@ -15,7 +15,7 @@ import (
 
 // KafkaBrokers uses an isolated broker by default so order fixture IDs cannot
 // alter the durable projection of a running local demo.
-func KafkaBrokers(t *testing.T, ctx context.Context) []string {
+func KafkaBrokers(t *testing.T, ctx context.Context, topics ...string) []string {
 	t.Helper()
 	if brokers := os.Getenv("MEALFLOW_TEST_KAFKA_BROKERS"); brokers != "" {
 		return strings.Split(brokers, ",")
@@ -46,13 +46,18 @@ func KafkaBrokers(t *testing.T, ctx context.Context) []string {
 	if err != nil {
 		t.Fatalf("start disposable Kafka: %v", err)
 	}
-	code, output, err := broker.Exec(ctx, []string{"/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "127.0.0.1:29092", "--create", "--topic", "mealflow.order.events.v1", "--partitions", "3", "--replication-factor", "1"})
-	if err != nil || code != 0 {
-		if output != nil {
-			diagnostic, _ := io.ReadAll(io.LimitReader(output, 4096))
-			t.Log(string(diagnostic))
+	if len(topics) == 0 {
+		topics = []string{"mealflow.order.events.v1"}
+	}
+	for _, topic := range topics {
+		code, output, err := broker.Exec(ctx, []string{"/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "127.0.0.1:29092", "--create", "--topic", topic, "--partitions", "3", "--replication-factor", "1"})
+		if err != nil || code != 0 {
+			if output != nil {
+				diagnostic, _ := io.ReadAll(io.LimitReader(output, 4096))
+				t.Log(string(diagnostic))
+			}
+			t.Fatalf("create disposable Kafka topic: exit=%d, err=%v", code, err)
 		}
-		t.Fatalf("create disposable Kafka topic: exit=%d, err=%v", code, err)
 	}
 	return []string{address}
 }
