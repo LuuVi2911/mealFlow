@@ -242,7 +242,7 @@ func finishCheckout(ctx context.Context, q *db.Queries, row db.Order, command ch
 		case domain.PaymentRequested:
 			payload = map[string]any{"attemptId": attemptID, "amountMinor": prepare.quote.TotalMinor, "currency": prepare.quote.Currency}
 		case domain.ProgressUpdated:
-			payload = map[string]any{"customerId": row.CustomerID, "orderVersion": applied.State.Version, "orderStatus": domain.PaymentPending}
+			payload = progressPayload(applied.State, "")
 		default:
 			return CheckoutResult{}, domain.ErrInvalidTransition
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/messaging"
@@ -90,8 +91,17 @@ func serve(ctx context.Context) error {
 	}
 	drafts := application.NewDrafts(store, nil)
 	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready, application.NewQuotes(drafts, quoteClient)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	workflow := application.NewWorkflow(drafts)
+	inbox, err := application.NewInbox(store, messaging.WorkflowGroup, workflow.Handle, application.DefaultReplayPolicy(), nil)
+	if err != nil {
+		return err
+	}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 3)
+	workersDone := make(chan error, 5)
+	go func() {
+		workersDone <- messaging.RunWorkflow(workerCtx, strings.Split(brokers, ","), []string{events.PaymentTopic}, inbox.Consume)
+	}()
+	go func() { workersDone <- inbox.RunReplay(workerCtx, 250*time.Millisecond) }()
 	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() { workersDone <- messaging.NewPublisher(store, kafka).Run(workerCtx) }()
 	archive := application.NewArchive(repository.New(archivePool))
@@ -100,7 +110,7 @@ func serve(ctx context.Context) error {
 	}()
 	defer func() {
 		stopWorkers()
-		for range 3 {
+		for range 5 {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}

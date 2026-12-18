@@ -319,14 +319,10 @@ func appendDraftEvents(ctx context.Context, q *db.Queries, state domain.State, a
 	for ordinal, kind := range kinds {
 		var payload any
 		switch kind {
-		case domain.DraftExpired:
+		case domain.DraftExpired, domain.OrderCancelled:
 			payload = map[string]any{"reason": reason, "orderVersion": state.Version}
 		case domain.ProgressUpdated:
-			progress := map[string]any{"customerId": state.CustomerID, "orderVersion": state.Version, "orderStatus": state.Status}
-			if reason != "" {
-				progress["reason"] = reason
-			}
-			payload = progress
+			payload = progressPayload(state, reason)
 		default:
 			return fmt.Errorf("unsupported draft event %s", kind)
 		}
@@ -335,6 +331,20 @@ func appendDraftEvents(ctx context.Context, q *db.Queries, state domain.State, a
 		}
 	}
 	return nil
+}
+
+func progressPayload(state domain.State, reason string) map[string]any {
+	progress := map[string]any{"customerId": state.CustomerID, "orderVersion": state.Version, "orderStatus": state.Status}
+	if state.KitchenStatus != "" {
+		progress["kitchenStatus"] = state.KitchenStatus
+	}
+	if state.DeliveryStatus != "" {
+		progress["deliveryStatus"] = state.DeliveryStatus
+	}
+	if reason != "" {
+		progress["reason"] = reason
+	}
+	return progress
 }
 
 func summary(row db.Order) domain.OrderSummary {

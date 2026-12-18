@@ -40,6 +40,7 @@ func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(c
 	router.Patch("/orders/{id}", h.edit)
 	router.Post("/orders/{id}/quote", h.quote)
 	router.Post("/orders/{id}/checkout", h.checkout)
+	router.Post("/orders/{id}/cancel", h.cancel)
 	router.Get("/orders", h.list)
 	router.Get("/orders/{id}", h.get)
 	router.Get("/orders/{id}/history", h.history)
