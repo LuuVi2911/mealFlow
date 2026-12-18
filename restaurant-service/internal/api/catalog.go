@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -20,13 +21,18 @@ import (
 )
 
 type Handler struct {
-	store    *repository.Store
-	catalog  *application.Catalog
-	verifier *auth.Verifier
+	store          *repository.Store
+	catalog        *application.Catalog
+	verifier       *auth.Verifier
+	quotes         *application.Quotes
+	orderTokenHash [sha256.Size]byte
 }
 
-func NewRouter(store *repository.Store, verifier *auth.Verifier) http.Handler {
-	h := &Handler{store: store, catalog: application.NewCatalog(store), verifier: verifier}
+func NewRouter(store *repository.Store, verifier *auth.Verifier, orderToken string, clock func() time.Time) (http.Handler, error) {
+	if err := validateOrderToken(orderToken); err != nil {
+		return nil, err
+	}
+	h := &Handler{store: store, catalog: application.NewCatalog(store), verifier: verifier, quotes: application.NewQuotes(store, clock), orderTokenHash: sha256.Sum256([]byte(orderToken))}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -39,7 +45,8 @@ func NewRouter(store *repository.Store, verifier *auth.Verifier) http.Handler {
 	router.Post("/owner/restaurants/{id}/foods", h.createFood)
 	router.Patch("/owner/restaurants/{id}/foods/{foodId}", h.updateFood)
 	router.Delete("/owner/restaurants/{id}/foods/{foodId}", h.archiveFood)
-	return router
+	router.Post("/internal/restaurants/{id}/quote", h.restaurantQuote)
+	return router, nil
 }
 
 type identityKey struct{}

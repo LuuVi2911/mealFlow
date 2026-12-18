@@ -95,6 +95,7 @@ func StartRestaurant(t *testing.T, ctx context.Context, database *Database, user
 		"RESTAURANT_DATABASE_URL=" + database.RuntimeURL,
 		"RESTAURANT_HTTP_ADDR=" + address,
 		"RESTAURANT_JWT_PUBLIC_KEY_FILE=" + user.PublicKeyPath,
+		"RESTAURANT_ORDER_SERVICE_TOKEN=synthetic-r03-order-token",
 	})
 	return "http://" + address
 }

@@ -98,6 +98,10 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	router, err := api.NewRouter(store, verifier, os.Getenv("RESTAURANT_ORDER_SERVICE_TOKEN"), nil)
+	if err != nil {
+		return err
+	}
 	brokerConfig := os.Getenv("RESTAURANT_KAFKA_BROKERS")
 	if brokerConfig == "" {
 		brokerConfig = "127.0.0.1:9092"
@@ -117,7 +121,7 @@ func serve(ctx context.Context) error {
 	}
 	defer listener.Close()
 	server := &http.Server{
-		Handler:           api.NewRouter(store, verifier),
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

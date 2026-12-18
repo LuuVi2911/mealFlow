@@ -1,0 +1,13 @@
+{
+  "restaurantId":"00000000-0000-4000-8000-000000000301",
+  "pickupId":"REST_01",
+  "pickupZone":"A",
+  "menuVersion":1,
+  "currency":"EUR",
+  "subtotalMinor":3600,
+  "validUntil":"2026-12-18T19:00:00Z",
+  "items":[
+    {"foodId":"00000000-0000-4000-8000-000000000601","name":"Veggie Bowl","quantity":2,"unitPriceMinor":1200,"currency":"EUR","foodVersion":1,"options":[{"optionId":"opt-sauce","name":"Extra sauce"}]},
+    {"foodId":"00000000-0000-4000-8000-000000000602","name":"Rice Bowl","quantity":1,"unitPriceMinor":1200,"currency":"EUR","foodVersion":1,"options":[]}
+  ]
+}
