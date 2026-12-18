@@ -1,0 +1,13 @@
+DROP TABLE outbox_events;
+DROP TABLE pending_events;
+DROP TABLE processed_events;
+DROP TABLE command_results;
+DROP TABLE pickup_grants;
+DROP TABLE order_history;
+DROP TABLE order_items;
+DROP TABLE order_snapshots;
+ALTER TABLE orders DROP CONSTRAINT orders_current_quote_fk;
+DROP TABLE order_quotes;
+DROP TABLE draft_delivery;
+DROP TABLE draft_items;
+DROP TABLE orders;
