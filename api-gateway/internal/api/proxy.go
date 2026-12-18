@@ -75,6 +75,9 @@ func newProxy(service Service, target *url.URL, transport http.RoundTripper, str
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("X-Request-ID")
+			if response.StatusCode == http.StatusServiceUnavailable && response.Header.Get("Retry-After") == "" {
+				response.Header.Set("Retry-After", "1")
+			}
 			if response.StatusCode >= 500 {
 				slog.Warn("gateway upstream response", "upstream", service, "requestId", info(response.Request).id, "status", response.StatusCode)
 			}
