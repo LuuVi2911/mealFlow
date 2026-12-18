@@ -43,3 +43,15 @@ FROM event_archive
 WHERE event_id_hash=sha256(convert_to(sqlc.arg(event_id)::text,'UTF8')) AND event_id=sqlc.arg(event_id)
 AND (event_bytes IS DISTINCT FROM sqlc.narg(event_bytes)::bytea OR event_key IS DISTINCT FROM sqlc.narg(event_key)::bytea)
 ON CONFLICT (topic,partition,offset_no) DO NOTHING;
+
+-- name: ArchiveByCausation :many
+SELECT sqlc.embed(a),(c.topic IS NOT NULL)::boolean AS conflict
+FROM event_archive AS a LEFT JOIN archive_conflicts AS c USING(topic,partition,offset_no)
+WHERE a.causation_id_hash=sha256(convert_to(sqlc.arg(causation_id)::text,'UTF8')) AND a.causation_id=sqlc.arg(causation_id)
+ORDER BY a.occurred_at ASC NULLS LAST,a.topic,a.partition,a.offset_no LIMIT sqlc.arg(page_size);
+
+-- name: ArchiveByEventID :many
+SELECT sqlc.embed(a),(c.topic IS NOT NULL)::boolean AS conflict
+FROM event_archive AS a LEFT JOIN archive_conflicts AS c USING(topic,partition,offset_no)
+WHERE a.event_id_hash=sha256(convert_to(sqlc.arg(event_id)::text,'UTF8')) AND a.event_id=sqlc.arg(event_id)
+ORDER BY a.occurred_at ASC NULLS LAST,a.topic,a.partition,a.offset_no LIMIT sqlc.arg(page_size);

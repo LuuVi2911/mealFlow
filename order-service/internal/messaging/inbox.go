@@ -24,12 +24,15 @@ func NewConsumer(brokers []string, group string, topics []string, handle RecordH
 	if group == "" || len(topics) == 0 || handle == nil || len(brokers) == 0 {
 		return nil, errors.New("invalid Kafka consumer configuration")
 	}
+	endpoints := make([]string, 0, len(brokers))
 	for _, broker := range brokers {
-		if strings.TrimSpace(broker) == "" {
+		endpoint := strings.TrimSpace(broker)
+		if endpoint == "" {
 			return nil, errors.New("empty Kafka broker")
 		}
+		endpoints = append(endpoints, endpoint)
 	}
-	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topics...), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll())
+	client, err := kgo.NewClient(kgo.SeedBrokers(endpoints...), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topics...), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll())
 	if err != nil {
 		return nil, err
 	}

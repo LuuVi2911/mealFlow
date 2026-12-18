@@ -11,6 +11,72 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveByCausation = `-- name: ArchiveByCausation :many
+SELECT a.topic, a.partition, a.offset_no, a.event_key, a.event_bytes, a.event_headers, a.broker_timestamp, a.occurred_at, a.recorded_at, a.event_id, a.event_type, a.event_version, a.producer, a.aggregate_id, a.aggregate_version, a.order_id, a.partition_key, a.correlation_id, a.causation_id, a.json_valid, a.contract_valid, a.route_valid, a.metadata_valid, a.event_id_hash, a.order_id_hash, a.correlation_id_hash, a.causation_id_hash,(c.topic IS NOT NULL)::boolean AS conflict
+FROM event_archive AS a LEFT JOIN archive_conflicts AS c USING(topic,partition,offset_no)
+WHERE a.causation_id_hash=sha256(convert_to($1::text,'UTF8')) AND a.causation_id=$1
+ORDER BY a.occurred_at ASC NULLS LAST,a.topic,a.partition,a.offset_no LIMIT $2
+`
+
+type ArchiveByCausationParams struct {
+	CausationID string
+	PageSize    int32
+}
+
+type ArchiveByCausationRow struct {
+	EventArchive EventArchive
+	Conflict     bool
+}
+
+func (q *Queries) ArchiveByCausation(ctx context.Context, arg ArchiveByCausationParams) ([]ArchiveByCausationRow, error) {
+	rows, err := q.db.Query(ctx, archiveByCausation, arg.CausationID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArchiveByCausationRow
+	for rows.Next() {
+		var i ArchiveByCausationRow
+		if err := rows.Scan(
+			&i.EventArchive.Topic,
+			&i.EventArchive.Partition,
+			&i.EventArchive.OffsetNo,
+			&i.EventArchive.EventKey,
+			&i.EventArchive.EventBytes,
+			&i.EventArchive.EventHeaders,
+			&i.EventArchive.BrokerTimestamp,
+			&i.EventArchive.OccurredAt,
+			&i.EventArchive.RecordedAt,
+			&i.EventArchive.EventID,
+			&i.EventArchive.EventType,
+			&i.EventArchive.EventVersion,
+			&i.EventArchive.Producer,
+			&i.EventArchive.AggregateID,
+			&i.EventArchive.AggregateVersion,
+			&i.EventArchive.OrderID,
+			&i.EventArchive.PartitionKey,
+			&i.EventArchive.CorrelationID,
+			&i.EventArchive.CausationID,
+			&i.EventArchive.JsonValid,
+			&i.EventArchive.ContractValid,
+			&i.EventArchive.RouteValid,
+			&i.EventArchive.MetadataValid,
+			&i.EventArchive.EventIDHash,
+			&i.EventArchive.OrderIDHash,
+			&i.EventArchive.CorrelationIDHash,
+			&i.EventArchive.CausationIDHash,
+			&i.Conflict,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveByCoordinate = `-- name: ArchiveByCoordinate :one
 SELECT a.topic, a.partition, a.offset_no, a.event_key, a.event_bytes, a.event_headers, a.broker_timestamp, a.occurred_at, a.recorded_at, a.event_id, a.event_type, a.event_version, a.producer, a.aggregate_id, a.aggregate_version, a.order_id, a.partition_key, a.correlation_id, a.causation_id, a.json_valid, a.contract_valid, a.route_valid, a.metadata_valid, a.event_id_hash, a.order_id_hash, a.correlation_id_hash, a.causation_id_hash,(c.topic IS NOT NULL)::boolean AS conflict
 FROM event_archive AS a LEFT JOIN archive_conflicts AS c USING(topic,partition,offset_no)
@@ -90,6 +156,72 @@ func (q *Queries) ArchiveByCorrelation(ctx context.Context, arg ArchiveByCorrela
 	var items []ArchiveByCorrelationRow
 	for rows.Next() {
 		var i ArchiveByCorrelationRow
+		if err := rows.Scan(
+			&i.EventArchive.Topic,
+			&i.EventArchive.Partition,
+			&i.EventArchive.OffsetNo,
+			&i.EventArchive.EventKey,
+			&i.EventArchive.EventBytes,
+			&i.EventArchive.EventHeaders,
+			&i.EventArchive.BrokerTimestamp,
+			&i.EventArchive.OccurredAt,
+			&i.EventArchive.RecordedAt,
+			&i.EventArchive.EventID,
+			&i.EventArchive.EventType,
+			&i.EventArchive.EventVersion,
+			&i.EventArchive.Producer,
+			&i.EventArchive.AggregateID,
+			&i.EventArchive.AggregateVersion,
+			&i.EventArchive.OrderID,
+			&i.EventArchive.PartitionKey,
+			&i.EventArchive.CorrelationID,
+			&i.EventArchive.CausationID,
+			&i.EventArchive.JsonValid,
+			&i.EventArchive.ContractValid,
+			&i.EventArchive.RouteValid,
+			&i.EventArchive.MetadataValid,
+			&i.EventArchive.EventIDHash,
+			&i.EventArchive.OrderIDHash,
+			&i.EventArchive.CorrelationIDHash,
+			&i.EventArchive.CausationIDHash,
+			&i.Conflict,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const archiveByEventID = `-- name: ArchiveByEventID :many
+SELECT a.topic, a.partition, a.offset_no, a.event_key, a.event_bytes, a.event_headers, a.broker_timestamp, a.occurred_at, a.recorded_at, a.event_id, a.event_type, a.event_version, a.producer, a.aggregate_id, a.aggregate_version, a.order_id, a.partition_key, a.correlation_id, a.causation_id, a.json_valid, a.contract_valid, a.route_valid, a.metadata_valid, a.event_id_hash, a.order_id_hash, a.correlation_id_hash, a.causation_id_hash,(c.topic IS NOT NULL)::boolean AS conflict
+FROM event_archive AS a LEFT JOIN archive_conflicts AS c USING(topic,partition,offset_no)
+WHERE a.event_id_hash=sha256(convert_to($1::text,'UTF8')) AND a.event_id=$1
+ORDER BY a.occurred_at ASC NULLS LAST,a.topic,a.partition,a.offset_no LIMIT $2
+`
+
+type ArchiveByEventIDParams struct {
+	EventID  string
+	PageSize int32
+}
+
+type ArchiveByEventIDRow struct {
+	EventArchive EventArchive
+	Conflict     bool
+}
+
+func (q *Queries) ArchiveByEventID(ctx context.Context, arg ArchiveByEventIDParams) ([]ArchiveByEventIDRow, error) {
+	rows, err := q.db.Query(ctx, archiveByEventID, arg.EventID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArchiveByEventIDRow
+	for rows.Next() {
+		var i ArchiveByEventIDRow
 		if err := rows.Scan(
 			&i.EventArchive.Topic,
 			&i.EventArchive.Partition,

@@ -36,6 +36,16 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
+	// Archive storage shares Order's database but has its own small pool. A
+	// stalled archive writer cannot hold the business pool's connections.
+	archiveConfig := cfg.Copy()
+	archiveConfig.MaxConns = min(archiveConfig.MaxConns, 2)
+	archiveConfig.MinConns = 0
+	archivePool, err := pgxpool.NewWithConfig(startup, archiveConfig)
+	if err != nil {
+		return err
+	}
+	defer archivePool.Close()
 	store := repository.New(pool)
 	if err := store.Ready(startup); err != nil {
 		return err
@@ -69,12 +79,16 @@ func serve(ctx context.Context) error {
 	drafts := application.NewDrafts(store, nil)
 	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 2)
+	workersDone := make(chan error, 3)
 	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() { workersDone <- messaging.NewPublisher(store, kafka).Run(workerCtx) }()
+	archive := application.NewArchive(repository.New(archivePool))
+	go func() {
+		workersDone <- messaging.NewArchiveConsumer(strings.Split(brokers, ","), messaging.ArchiveGroup, archive).Run(workerCtx)
+	}()
 	defer func() {
 		stopWorkers()
-		for range 2 {
+		for range 3 {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}
