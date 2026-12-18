@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+*.pem
+*.key
+.DS_Store
+/coverage/
