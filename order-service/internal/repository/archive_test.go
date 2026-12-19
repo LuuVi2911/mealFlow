@@ -36,7 +36,7 @@ func TestArchiveMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrator.Steps(-1); err != nil {
+	if err := migrator.Migrate(2); err != nil {
 		t.Fatal(err)
 	}
 	if sourceErr, dbErr := migrator.Close(); sourceErr != nil || dbErr != nil {

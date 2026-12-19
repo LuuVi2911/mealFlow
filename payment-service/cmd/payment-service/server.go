@@ -13,6 +13,7 @@ import (
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/payment-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/messaging"
@@ -80,7 +81,12 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer listener.Close()
+	lookup, err := api.NewLookup(store, os.Getenv("PAYMENT_ORDER_SERVICE_TOKEN"))
+	if err != nil {
+		return err
+	}
 	router := http.NewServeMux()
+	router.Handle("GET /internal/payments/by-order/{id}", lookup)
 	router.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	router.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ready, cancel := context.WithTimeout(r.Context(), time.Second)

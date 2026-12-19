@@ -18,24 +18,24 @@ import (
 	"github.com/google/uuid"
 )
 
-const maxQuoteResponse = 1 << 20
+const maxInternalResponse = 1 << 20
 
-type quoteEndpoint struct {
+type internalEndpoint struct {
 	base  *url.URL
 	token string
 }
 
 type QuoteClient struct {
-	restaurant, delivery quoteEndpoint
+	restaurant, delivery internalEndpoint
 	http                 *http.Client
 }
 
 func NewQuoteClient(restaurantURL, restaurantToken, deliveryURL, deliveryToken string) (*QuoteClient, error) {
-	restaurant, err := newQuoteEndpoint(restaurantURL, restaurantToken)
+	restaurant, err := newInternalEndpoint(restaurantURL, restaurantToken)
 	if err != nil {
 		return nil, fmt.Errorf("restaurant quote configuration: %w", err)
 	}
-	delivery, err := newQuoteEndpoint(deliveryURL, deliveryToken)
+	delivery, err := newInternalEndpoint(deliveryURL, deliveryToken)
 	if err != nil {
 		return nil, fmt.Errorf("delivery quote configuration: %w", err)
 	}
@@ -45,16 +45,16 @@ func NewQuoteClient(restaurantURL, restaurantToken, deliveryURL, deliveryToken s
 	}}, nil
 }
 
-func newQuoteEndpoint(raw, token string) (quoteEndpoint, error) {
+func newInternalEndpoint(raw, token string) (internalEndpoint, error) {
 	base, err := url.Parse(raw)
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil ||
 		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.Fragment != "" {
-		return quoteEndpoint{}, errors.New("invalid internal service base URL")
+		return internalEndpoint{}, errors.New("invalid internal service base URL")
 	}
 	if token == "" || strings.ContainsFunc(token, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) {
-		return quoteEndpoint{}, errors.New("missing or invalid internal service token")
+		return internalEndpoint{}, errors.New("missing or invalid internal service token")
 	}
-	return quoteEndpoint{base: base, token: token}, nil
+	return internalEndpoint{base: base, token: token}, nil
 }
 
 func (c *QuoteClient) Restaurant(ctx context.Context, actor RequestIdentity, id uuid.UUID, request quotes.RestaurantRequest) (quotes.RestaurantQuote, error) {
@@ -86,7 +86,7 @@ func (c *QuoteClient) Delivery(ctx context.Context, actor RequestIdentity, picku
 	return domain.RouteQuote{FeeMinor: *response.FeeMinor, Currency: response.Currency, EstimatedMinutes: *response.EstimatedMinutes, RouteVersion: response.RouteVersion, PickupZone: response.PickupZone, DestinationZone: response.DestinationZone}, nil
 }
 
-func (c *QuoteClient) post(ctx context.Context, actor RequestIdentity, endpoint quoteEndpoint, path string, input, output any) error {
+func (c *QuoteClient) post(ctx context.Context, actor RequestIdentity, endpoint internalEndpoint, path string, input, output any) error {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return fmt.Errorf("encode quote request: %w", err)
@@ -106,8 +106,8 @@ func (c *QuoteClient) post(ctx context.Context, actor RequestIdentity, endpoint 
 		return domain.ErrQuoteDependency
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxQuoteResponse+1))
-	if err != nil || len(body) > maxQuoteResponse {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInternalResponse+1))
+	if err != nil || len(body) > maxInternalResponse {
 		return domain.ErrQuoteDependency
 	}
 	if resp.StatusCode == http.StatusOK {

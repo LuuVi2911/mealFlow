@@ -96,8 +96,28 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	paymentURL := os.Getenv("ORDER_PAYMENT_URL")
+	if paymentURL == "" {
+		paymentURL = "http://127.0.0.1:8085"
+	}
+	paymentLookup, err := application.NewPaymentLookup(paymentURL, os.Getenv("PAYMENT_ORDER_SERVICE_TOKEN"))
+	if err != nil {
+		return err
+	}
+	policy := application.DefaultReconcilePolicy()
+	if value := os.Getenv("ORDER_PAYMENT_RECONCILE_WAIT"); value != "" {
+		policy.InitialWait, err = time.ParseDuration(value)
+		if err != nil {
+			return err
+		}
+	}
+	reconciler, err := application.NewReconciler(drafts, inbox, paymentLookup, policy)
+	if err != nil {
+		return err
+	}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 5)
+	workersDone := make(chan error, 6)
+	go func() { workersDone <- reconciler.Run(workerCtx, 250*time.Millisecond) }()
 	go func() {
 		workersDone <- messaging.RunWorkflow(workerCtx, strings.Split(brokers, ","), []string{events.PaymentTopic}, inbox.Consume)
 	}()
@@ -110,7 +130,7 @@ func serve(ctx context.Context) error {
 	}()
 	defer func() {
 		stopWorkers()
-		for range 5 {
+		for range 6 {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}

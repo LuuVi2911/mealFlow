@@ -187,6 +187,19 @@ type OutboxEvent struct {
 	PublishedAt      pgtype.Timestamptz
 }
 
+type PaymentReconciliation struct {
+	OrderID          uuid.UUID
+	AttemptID        uuid.UUID
+	Attempts         int32
+	NextAttemptAt    pgtype.Timestamptz
+	LeaseToken       pgtype.UUID
+	LeaseUntil       pgtype.Timestamptz
+	LastError        string
+	LastOutcomeBytes []byte
+	EscalatedAt      pgtype.Timestamptz
+	ResolvedAt       pgtype.Timestamptz
+}
+
 type PendingEvent struct {
 	ConsumerName    string
 	EventID         string
