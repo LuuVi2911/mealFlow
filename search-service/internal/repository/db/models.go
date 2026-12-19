@@ -9,6 +9,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type DeliveredOrder struct {
+	OrderID     string
+	EventID     string
+	Fingerprint []byte
+}
+
+type FoodPopularity struct {
+	FoodID       uuid.UUID
+	RestaurantID uuid.UUID
+	Popularity   int64
+}
+
 type FoodProjection struct {
 	ID                uuid.UUID
 	RestaurantID      uuid.UUID

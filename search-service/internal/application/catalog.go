@@ -31,7 +31,7 @@ func (c *Catalog) Consume(ctx context.Context, record domain.BrokerRecord) error
 	if route.Topic != record.Topic || event.PartitionKey != string(record.Key) {
 		return c.store.WithTx(ctx, func(q *db.Queries) error { return diagnose(ctx, q, record, "INVALID_ROUTE") })
 	}
-	if route.Consumer != "search-service" || !domain.CatalogEvent(event.EventType) {
+	if route.Consumer != "search-service" || (!domain.CatalogEvent(event.EventType) && event.EventType != "order.delivered") {
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
@@ -50,10 +50,18 @@ func (c *Catalog) Consume(ctx context.Context, record domain.BrokerRecord) error
 		if err != nil {
 			return err
 		}
+		// Shared transaction lock permits concurrent projection writers but
+		// prevents changes during a rebuild's final alias cutover.
+		if err := q.LockProjectionWriters(ctx); err != nil {
+			return err
+		}
 		// The shared projection clock serializes commit order across replicas and
 		// gives a rebuild a durable watermark. No Elasticsearch I/O occurs here.
 		if _, err := q.LockProjectionClock(ctx); err != nil {
 			return err
+		}
+		if event.EventType == "order.delivered" {
+			return applyDelivered(ctx, q, record, event)
 		}
 		if event.EventType == "restaurant.profile-updated" {
 			return applyRestaurant(ctx, q, record, event)
@@ -157,7 +165,11 @@ func applyFood(ctx context.Context, q *db.Queries, record domain.BrokerRecord, e
 	if err != nil {
 		return err
 	}
-	food, err := q.UpsertFoodProjection(ctx, db.UpsertFoodProjectionParams{ID: p.FoodID, RestaurantID: p.RestaurantID, SourceVersion: p.SourceVersion, Watermark: watermark, Name: p.Snapshot.Name, Description: p.Snapshot.Description, UnitPriceMinor: p.Snapshot.UnitPriceMinor, Currency: p.Snapshot.Currency, CategoryID: p.Snapshot.CategoryID, Available: p.Snapshot.Available, Archived: p.Archived, SourceFingerprint: digest})
+	popularity, err := q.GetPopularity(ctx, db.GetPopularityParams{FoodID: p.FoodID, RestaurantID: p.RestaurantID})
+	if err != nil {
+		return err
+	}
+	food, err := q.UpsertFoodProjection(ctx, db.UpsertFoodProjectionParams{ID: p.FoodID, RestaurantID: p.RestaurantID, SourceVersion: p.SourceVersion, Watermark: watermark, Name: p.Snapshot.Name, Description: p.Snapshot.Description, UnitPriceMinor: p.Snapshot.UnitPriceMinor, Currency: p.Snapshot.Currency, CategoryID: p.Snapshot.CategoryID, Available: p.Snapshot.Available, Archived: p.Archived, SourceFingerprint: digest, Popularity: popularity})
 	if err != nil {
 		return err
 	}

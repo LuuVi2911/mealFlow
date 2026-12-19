@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"time"
 
 	"github.com/LuuVi2911/mealFlow/search-service/internal/domain"
+	"github.com/elastic/go-elasticsearch/v8/esapi"
 )
 
 type Query struct {
@@ -38,7 +38,14 @@ func (c *Client) Search(ctx context.Context, q Query) (Result, error) {
 	if err := c.EnsureIndex(ctx); err != nil {
 		return Result{}, err
 	}
+	return c.searchIn(ctx, Alias, q, "")
+}
+
+func (c *Client) searchIn(ctx context.Context, index string, q Query, foodID string) (Result, error) {
 	filters := []any{map[string]any{"term": map[string]any{"archived": false}}}
+	if foodID != "" {
+		filters = append(filters, map[string]any{"term": map[string]any{"foodId": foodID}})
+	}
 	for _, f := range []struct{ field, value string }{{"restaurantId", q.RestaurantID}, {"categoryId", q.CategoryID}, {"pickupZone", q.PickupZone}} {
 		if f.value != "" {
 			filters = append(filters, map[string]any{"term": map[string]any{f.field: f.value}})
@@ -75,7 +82,7 @@ func (c *Client) Search(ctx context.Context, q Query) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	request := esapi.SearchRequest{Index: []string{Alias}, Body: bytes.NewReader(encoded)}
+	request := esapi.SearchRequest{Index: []string{index}, Body: bytes.NewReader(encoded)}
 	status, raw, err := readResponse(request.Do(ctx, c.transport))
 	if err != nil {
 		return Result{}, err

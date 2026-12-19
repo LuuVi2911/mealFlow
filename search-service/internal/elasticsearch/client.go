@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/elastic/elastic-transport-go/v8/elastictransport"
-	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"io"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/LuuVi2911/mealFlow/search-service/internal/domain"
+	"github.com/elastic/elastic-transport-go/v8/elastictransport"
+	"github.com/elastic/go-elasticsearch/v8/esapi"
 )
 
 const Alias = "mealflow-foods"
@@ -64,44 +64,75 @@ func mapping() map[string]any {
 	return map[string]any{"dynamic": "strict", "properties": properties}
 }
 
-func (c *Client) EnsureIndex(ctx context.Context) error {
+var errAliasMissing = errors.New("search alias missing")
+
+func (c *Client) AliasTarget(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	alias := esapi.IndicesGetAliasRequest{Name: []string{Alias}}
 	status, raw, err := readResponse(alias.Do(ctx, c.transport))
 	if err != nil {
-		return err
+		return "", err
 	}
-	if status == http.StatusOK {
-		var indexes map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &indexes); err != nil {
-			return err
-		}
-		if len(indexes) != 1 {
-			return errors.New("search alias must reference one index")
-		}
+	if status == http.StatusNotFound {
+		return "", errAliasMissing
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("search alias lookup status %d", status)
+	}
+	var indexes map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &indexes); err != nil {
+		return "", err
+	}
+	if len(indexes) != 1 {
+		return "", errors.New("search alias must reference one index")
+	}
+	for name := range indexes {
+		return name, nil
+	}
+	return "", errAliasMissing
+}
+
+func (c *Client) EnsureIndex(ctx context.Context) error {
+	_, err := c.AliasTarget(ctx)
+	if err == nil {
 		return nil
 	}
-	if status != http.StatusNotFound {
-		return fmt.Errorf("search alias lookup status %d", status)
+	if !errors.Is(err, errAliasMissing) {
+		return err
 	}
-	body, err := json.Marshal(map[string]any{"settings": map[string]any{"number_of_shards": 1, "number_of_replicas": 0}, "mappings": mapping(), "aliases": map[string]any{Alias: map[string]any{}}})
+	err = c.createIndex(ctx, InitialIndex, true)
+	if err == nil {
+		return nil
+	}
+	// Another replica may have created and initialized the alias concurrently.
+	if _, lookupErr := c.AliasTarget(ctx); lookupErr == nil {
+		return nil
+	}
+	return err
+}
+
+func (c *Client) createIndex(ctx context.Context, index string, withAlias bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	settings := map[string]any{
+		"settings": map[string]any{"number_of_shards": 1, "number_of_replicas": 0},
+		"mappings": mapping(),
+	}
+	if withAlias {
+		settings["aliases"] = map[string]any{Alias: map[string]any{}}
+	}
+	body, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
-	create := esapi.IndicesCreateRequest{Index: InitialIndex, Body: bytes.NewReader(body)}
-	status, raw, err = readResponse(create.Do(ctx, c.transport))
+	create := esapi.IndicesCreateRequest{Index: index, Body: bytes.NewReader(body)}
+	status, _, err := readResponse(create.Do(ctx, c.transport))
 	if err != nil {
 		return err
 	}
 	if status == 200 || status == 201 {
 		return nil
-	}
-	if errorType(raw) == "resource_already_exists_exception" {
-		status, _, err = readResponse(alias.Do(ctx, c.transport))
-		if err == nil && status == 200 {
-			return nil
-		}
 	}
 	return fmt.Errorf("create search index status %d", status)
 }
@@ -123,6 +154,10 @@ func (c *Client) Index(ctx context.Context, doc domain.SearchDocument) error {
 	if err := c.EnsureIndex(ctx); err != nil {
 		return err
 	}
+	return c.writeDocument(ctx, Alias, doc, true)
+}
+
+func (c *Client) writeDocument(ctx context.Context, index string, doc domain.SearchDocument, requireAlias bool) error {
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return err
@@ -131,8 +166,7 @@ func (c *Client) Index(ctx context.Context, doc domain.SearchDocument) error {
 	if int64(version) != doc.DocumentVersion || version < 1 {
 		return errors.New("invalid document version")
 	}
-	requireAlias := true
-	request := esapi.IndexRequest{Index: Alias, DocumentID: doc.FoodID.String(), Version: &version, VersionType: "external", RequireAlias: &requireAlias, Refresh: "true", Body: bytes.NewReader(body)}
+	request := esapi.IndexRequest{Index: index, DocumentID: doc.FoodID.String(), Version: &version, VersionType: "external", RequireAlias: &requireAlias, Refresh: "true", Body: bytes.NewReader(body)}
 	status, raw, err := readResponse(request.Do(ctx, c.transport))
 	if err != nil {
 		return err
