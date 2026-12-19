@@ -14,13 +14,13 @@ import (
 func TestDispatchMigration(t *testing.T) {
 	ctx := t.Context()
 	database := testutil.NewDatabase(t, ctx)
-	// The disposable v2 schema is empty. Bring it to v1 to simulate upgrading
+	// The disposable latest schema is empty. Bring it to v1 to simulate upgrading
 	// a previously deployed D01 database with existing waiting delivery data.
 	migrator, err := migrate.New("file://.", database.MigrationURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrator.Steps(-1); err != nil {
+	if err := migrator.Migrate(1); err != nil {
 		t.Fatal(err)
 	}
 	sourceErr, dbErr := migrator.Close()
@@ -58,4 +58,50 @@ func TestDispatchMigration(t *testing.T) {
 		t.Fatalf("migration changed availability %s %v", current, err)
 	}
 	t.Log("existing v1 driver and waiting delivery upgraded with round 1, original deadline and initial due time")
+}
+
+func TestConsentMigration(t *testing.T) {
+	ctx := t.Context()
+	database := testutil.NewDatabase(t, ctx)
+	migrator, err := migrate.New("file://.", database.MigrationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrator.Migrate(2); err != nil {
+		t.Fatal(err)
+	}
+	sourceErr, dbErr := migrator.Close()
+	if sourceErr != nil || dbErr != nil {
+		t.Fatalf("close migrator: %v %v", sourceErr, dbErr)
+	}
+	delivery, driver, offer := uuid.New(), uuid.New(), uuid.New()
+	created := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO drivers(id) VALUES($1)`, driver); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO deliveries(id,order_id,delivery_ref,pickup_id,pickup_zone,destination_zone,route_version,status,version,created_at,dispatch_deadline,correlation_id,request_event_id,terms_fingerprint,round_no,next_match_at) VALUES($1,$2,$3,'REST_01','A','B',1,'WAITING_FOR_DRIVER',1,$4,$5,'fixture','fixture',$6,1,$4)`, delivery, uuid.New(), uuid.New(), created, created.Add(5*time.Minute), make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO delivery_offers(id,delivery_id,driver_id,round_no,status,version,reserved_at,expires_at) VALUES($1,$2,$3,1,'PENDING',1,$4,$5)`, offer, delivery, driver, created, created.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO driver_availability(driver_id,zone_id,status,version,available_since,updated_at,current_offer_id) VALUES($1,'A','OFFERED',2,$2,$2,$3)`, driver, created, offer); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(database.MigrationURL); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(database.MigrationURL); err != nil {
+		t.Fatal(err)
+	}
+	var availability, offerStatus string
+	var current uuid.UUID
+	var expiry time.Time
+	if err := database.Runtime.QueryRow(ctx, `SELECT a.status,a.current_offer_id,o.status,o.expires_at FROM driver_availability a JOIN delivery_offers o ON o.id=a.current_offer_id WHERE a.driver_id=$1`, driver).Scan(&availability, &current, &offerStatus, &expiry); err != nil {
+		t.Fatal(err)
+	}
+	if availability != "OFFERED" || current != offer || offerStatus != "PENDING" || !expiry.Equal(created.Add(30*time.Second)) {
+		t.Fatal("migration changed pending reservation")
+	}
+	t.Log("existing v2 pending reservation preserved by v3 migration")
 }

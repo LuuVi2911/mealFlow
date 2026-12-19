@@ -50,18 +50,47 @@ func (a *Availability) Seed(ctx context.Context, drivers []domain.DriverSeed) er
 	})
 }
 
+var errReservationChanged = errors.New("driver reservation changed during lock acquisition")
+
 func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus) (domain.DriverView, error) {
 	if !status.DriverRequested() {
 		return domain.DriverView{}, domain.ErrInvalidAvailability
 	}
+	for ctx.Err() == nil {
+		result, err := a.set(ctx, id, status)
+		if !errors.Is(err, errReservationChanged) {
+			return result, err
+		}
+	}
+	return domain.DriverView{}, ctx.Err()
+}
+
+func (a *Availability) set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus) (domain.DriverView, error) {
 	var result domain.DriverView
 	err := a.store.WithTx(ctx, func(q *db.Queries) error {
-		row, err := q.LockAvailability(ctx, id)
+		// Resolve the reservation without locking the driver first. Offline while
+		// offered must use the same delivery -> driver -> offer order as matching.
+		observed, err := q.GetAvailability(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrDriverNotFound
 		}
 		if err != nil {
 			return err
+		}
+		if observed.Status == string(domain.Offered) && status == domain.Offline {
+			row, err := a.revoke(ctx, q, observed)
+			if err != nil {
+				return err
+			}
+			result = driverView(row)
+			return nil
+		}
+		row, err := q.LockAvailability(ctx, id)
+		if err != nil {
+			return err
+		}
+		if row.Status == string(domain.Offered) && status == domain.Offline {
+			return errReservationChanged
 		}
 		if !domain.AvailabilityStatus(row.Status).DriverRequested() {
 			return domain.ErrAvailabilityConflict
@@ -70,15 +99,15 @@ func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.Avai
 			result = driverView(row)
 			return nil
 		}
-		at, err := a.clock(ctx, q)
+		now, err := a.clock(ctx, q)
 		if err != nil {
 			return err
 		}
 		var since pgtype.Timestamptz
 		if status == domain.Available {
-			since = repository.Timestamp(at)
+			since = repository.Timestamp(now)
 		}
-		row, err = q.SetAvailability(ctx, db.SetAvailabilityParams{DriverID: id, ExpectedVersion: row.Version, Status: string(status), AvailableSince: since, UpdatedAt: repository.Timestamp(at)})
+		row, err = q.SetAvailability(ctx, db.SetAvailabilityParams{DriverID: id, ExpectedVersion: row.Version, Status: string(status), AvailableSince: since, UpdatedAt: repository.Timestamp(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrAvailabilityConflict
 		}
@@ -89,6 +118,42 @@ func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.Avai
 		return nil
 	})
 	return result, err
+}
+
+func (a *Availability) revoke(ctx context.Context, q *db.Queries, observed db.DriverAvailability) (db.DriverAvailability, error) {
+	identity, err := q.GetOffer(ctx, uuid.UUID(observed.CurrentOfferID.Bytes))
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	delivery, err := q.LockDelivery(ctx, identity.DeliveryID)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	row, err := q.LockAvailability(ctx, observed.DriverID)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	if row.CurrentOfferID != observed.CurrentOfferID || row.Status != string(domain.Offered) {
+		return db.DriverAvailability{}, errReservationChanged
+	}
+	offer, err := q.LockOffer(ctx, identity.ID)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	now, err := a.clock(ctx, q)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	updated, err := closeOffer(ctx, q, delivery, row, offer, "REVOKED", domain.Offline, now)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	if !now.Before(delivery.DispatchDeadline.Time) {
+		if err := expireReservation(ctx, q, delivery, db.DriverAvailability{}, nil, now); err != nil {
+			return db.DriverAvailability{}, err
+		}
+	}
+	return updated, nil
 }
 
 func driverView(row db.DriverAvailability) domain.DriverView {
