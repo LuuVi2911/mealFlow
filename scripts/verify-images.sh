@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-exec python3 scripts/verify_images.py
+exec python3 -B scripts/verify_images.py
