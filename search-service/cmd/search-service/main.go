@@ -45,23 +45,62 @@ func run(ctx context.Context, args []string) error {
 		}
 		return migrations.Up(dsn)
 	}
-	return errors.New("expected serve or migrate")
+	if len(args) == 1 && args[0] == "reindex" {
+		return reindex(ctx)
+	}
+	return errors.New("expected serve, migrate or reindex")
+}
+
+func runtimePool(ctx context.Context) (*pgxpool.Pool, error) {
+	dsn := os.Getenv("SEARCH_DATABASE_URL")
+	if dsn == "" {
+		return nil, errors.New("missing SEARCH_DATABASE_URL")
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.MaxConns = min(config.MaxConns, 8)
+	config.MinConns = min(config.MinConns, config.MaxConns)
+	return pgxpool.NewWithConfig(ctx, config)
+}
+
+func indexClient() (*elasticsearch.Client, error) {
+	endpoint := os.Getenv("SEARCH_ELASTICSEARCH_URL")
+	if endpoint == "" {
+		endpoint = "http://127.0.0.1:9200"
+	}
+	return elasticsearch.New(endpoint)
+}
+
+func reindex(ctx context.Context) error {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pool, err := runtimePool(startup)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	store := repository.New(pool)
+	if err := store.Ready(startup); err != nil {
+		return err
+	}
+	index, err := indexClient()
+	if err != nil {
+		return err
+	}
+	result, err := application.NewRebuilder(store, index).Run(ctx)
+	if err != nil {
+		return err
+	}
+	slog.Info("search rebuild completed", "runId", result.RunID, "index", result.TargetIndex, "watermark", result.Watermark, "documents", result.Documents)
+	return nil
 }
 
 func serve(ctx context.Context) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	dsn := os.Getenv("SEARCH_DATABASE_URL")
-	if dsn == "" {
-		return errors.New("missing SEARCH_DATABASE_URL")
-	}
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return err
-	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	pool, err := pgxpool.NewWithConfig(startup, config)
+	pool, err := runtimePool(startup)
 	if err != nil {
 		return err
 	}
@@ -71,11 +110,7 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	catalog := application.NewCatalog(store)
-	endpoint := os.Getenv("SEARCH_ELASTICSEARCH_URL")
-	if endpoint == "" {
-		endpoint = "http://127.0.0.1:9200"
-	}
-	index, err := elasticsearch.New(endpoint)
+	index, err := indexClient()
 	if err != nil {
 		return err
 	}
@@ -111,7 +146,7 @@ func serve(ctx context.Context) error {
 	indexingDone := make(chan struct{})
 	go func() { defer close(indexingDone); indexer.Run(workerCtx) }()
 	go func() {
-		workers <- messaging.RunSearch(workerCtx, strings.Split(brokers, ","), []string{events.RestaurantTopic}, catalog.Consume)
+		workers <- messaging.RunSearch(workerCtx, strings.Split(brokers, ","), []string{events.RestaurantTopic, events.OrderTopic}, catalog.Consume)
 	}()
 	defer func() {
 		stop()

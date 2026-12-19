@@ -38,7 +38,6 @@ func TestSearchIndexRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	database := testutil.NewDatabase(t, ctx)
-	testutil.MigrateTo(t, database.MigrationURL, 1)
 	es, endpoint := testutil.Elasticsearch(t, ctx)
 	client, err := elasticsearch.New(endpoint)
 	if err != nil {
@@ -75,6 +74,7 @@ func TestSearchIndexRecovery(t *testing.T) {
 	food(archive, 3, false, "Tomato Soup", 1000)
 	food(archive, 5, true, "Tomato Soup", 1000)
 	food(archive, 4, false, "Tomato Soup", 1000)
+	testutil.MigrateTo(t, database.MigrationURL, 1)
 	if err := migrations.Up(database.MigrationURL); err != nil {
 		t.Fatal(err)
 	}

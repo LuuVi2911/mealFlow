@@ -274,8 +274,8 @@ func (q *Queries) UpdateRestaurantProjection(ctx context.Context, arg UpdateRest
 }
 
 const upsertFoodProjection = `-- name: UpsertFoodProjection :one
-INSERT INTO food_projections(id,restaurant_id,source_version,document_version,watermark,name,description,unit_price_minor,currency,category_id,available,archived,source_fingerprint)
-VALUES($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+INSERT INTO food_projections(id,restaurant_id,source_version,document_version,watermark,name,description,unit_price_minor,currency,category_id,available,archived,source_fingerprint,popularity)
+VALUES($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 ON CONFLICT(id) DO UPDATE SET source_version=EXCLUDED.source_version,document_version=food_projections.document_version+1,watermark=EXCLUDED.watermark,name=EXCLUDED.name,description=EXCLUDED.description,unit_price_minor=EXCLUDED.unit_price_minor,currency=EXCLUDED.currency,category_id=EXCLUDED.category_id,available=EXCLUDED.available,archived=EXCLUDED.archived,source_fingerprint=EXCLUDED.source_fingerprint
 WHERE food_projections.source_version<EXCLUDED.source_version AND food_projections.restaurant_id=EXCLUDED.restaurant_id RETURNING id, restaurant_id, source_version, document_version, watermark, name, description, unit_price_minor, currency, category_id, available, archived, popularity, source_fingerprint
 `
@@ -293,6 +293,7 @@ type UpsertFoodProjectionParams struct {
 	Available         bool
 	Archived          bool
 	SourceFingerprint []byte
+	Popularity        int64
 }
 
 func (q *Queries) UpsertFoodProjection(ctx context.Context, arg UpsertFoodProjectionParams) (FoodProjection, error) {
@@ -309,6 +310,7 @@ func (q *Queries) UpsertFoodProjection(ctx context.Context, arg UpsertFoodProjec
 		arg.Available,
 		arg.Archived,
 		arg.SourceFingerprint,
+		arg.Popularity,
 	)
 	var i FoodProjection
 	err := row.Scan(
