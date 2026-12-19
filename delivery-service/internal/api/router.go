@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
@@ -24,7 +26,7 @@ type handler struct {
 	orderTokenHash [sha256.Size]byte
 }
 
-func NewRouter(routes *domain.RouteTable, orderToken string) (http.Handler, error) {
+func NewRouter(routes *domain.RouteTable, orderToken string, ready func(context.Context) error) (*chi.Mux, error) {
 	if routes == nil {
 		return nil, errors.New("missing route table")
 	}
@@ -44,7 +46,15 @@ func NewRouter(routes *domain.RouteTable, orderToken string) (http.Handler, erro
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	router.Get("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+	router.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if ready != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+			defer cancel()
+			if err := ready(ctx); err != nil {
+				writeError(w, http.StatusServiceUnavailable, "NOT_READY")
+				return
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	router.Post("/internal/delivery/quote", h.quote)
@@ -102,7 +112,7 @@ func (h *handler) quote(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var request quoteRequest
-	if !decodeQuote(w, r, &request) {
+	if !decodeBody(w, r, &request) {
 		return
 	}
 	if request.PickupID == "" || request.DestinationID == "" {
@@ -124,7 +134,7 @@ func (h *handler) quote(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func decodeQuote(w http.ResponseWriter, r *http.Request, request *quoteRequest) bool {
+func decodeBody(w http.ResponseWriter, r *http.Request, request any) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST")

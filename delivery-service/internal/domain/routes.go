@@ -168,3 +168,13 @@ func validID(value string) bool {
 	}
 	return true
 }
+
+// HasZone constrains synthetic driver seed locations to the configured fixture.
+func (table *RouteTable) HasZone(zone string) bool {
+	for _, location := range table.locations {
+		if location.Zone == zone {
+			return true
+		}
+	}
+	return false
+}
