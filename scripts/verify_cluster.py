@@ -24,7 +24,7 @@ class ClusterStack:
     def __init__(self, directory):
         self.directory = directory
         self.cluster = "mealflow-rollout-" + uuid.uuid4().hex[:8]
-        self.env = {**jwt_key_environment(private_environment()), "KUBECONFIG": str(directory / "kubeconfig")}
+        self.env = {**jwt_key_environment(private_environment()), "KUBECONFIG": str(directory / "kubeconfig"), "MEALFLOW_TILT_PARALLEL_UPDATES": "1"}
         self.port = reserve_ports(1)[0]
         self.base = f"https://localhost:{self.port}"
         self.forward = None
@@ -42,6 +42,9 @@ class ClusterStack:
         return json.loads(self.kube("get", *args, "-o", "json", capture=True))
 
     def start(self):
+        # Compile on the Docker host before the small local control plane starts.
+        # Tilt still verifies and deploys these exact source images via build cache.
+        self.call(ROOT / "scripts/build-images.sh", timeout=3600)
         self.created = True
         self.call("kind", "create", "cluster", "--name", self.cluster, "--image", "kindest/node:v1.35.0", "--wait", "180s", timeout=480)
         sys.path.insert(0, str(ROOT / "k8s"))
