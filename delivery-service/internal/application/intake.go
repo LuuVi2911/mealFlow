@@ -38,7 +38,7 @@ func (i *Intake) Consume(ctx context.Context, record domain.BrokerRecord) error 
 	if route.Topic != record.Topic || event.PartitionKey != string(record.Key) {
 		return i.store.WithTx(ctx, func(q *db.Queries) error { return diagnose(ctx, q, record, "INVALID_ROUTE") })
 	}
-	if event.EventType != "order.delivery-requested" || route.Consumer != "delivery-service" {
+	if (event.EventType != "order.delivery-requested" && event.EventType != "order.pickup-authorized") || route.Consumer != "delivery-service" {
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
@@ -56,6 +56,9 @@ func (i *Intake) Consume(ctx context.Context, record domain.BrokerRecord) error 
 		}
 		if err != nil {
 			return err
+		}
+		if event.EventType == "order.pickup-authorized" {
+			return i.grantPickup(ctx, q, record, event)
 		}
 		return i.intake(ctx, q, record, event)
 	})

@@ -155,6 +155,23 @@ func serve(ctx context.Context) error {
 	api.RegisterAvailability(router, application.NewAvailability(store, nil), verifier)
 	consent := application.NewConsent(store, nil)
 	api.RegisterOffers(router, consent, verifier)
+	orderURL := os.Getenv("DELIVERY_ORDER_URL")
+	if orderURL == "" {
+		orderURL = "http://127.0.0.1:8082"
+	}
+	details, err := application.NewDetailsClient(orderURL, os.Getenv("ORDER_DELIVERY_SERVICE_TOKEN"))
+	if err != nil {
+		return err
+	}
+	fulfilment := application.NewFulfilment(store, details, nil)
+	api.RegisterFulfilment(router, fulfilment, verifier)
+	stallTarget := domain.DefaultStallTarget
+	if raw := os.Getenv("DELIVERY_STALL_TARGET"); raw != "" {
+		stallTarget, err = time.ParseDuration(raw)
+		if err != nil || stallTarget <= 0 {
+			return errors.New("invalid DELIVERY_STALL_TARGET")
+		}
+	}
 	brokerConfig := os.Getenv("DELIVERY_KAFKA_BROKERS")
 	if brokerConfig == "" {
 		brokerConfig = "127.0.0.1:9092"
@@ -176,7 +193,7 @@ func serve(ctx context.Context) error {
 	defer listener.Close()
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 4)
+	workersDone := make(chan error, 5)
 	intake := application.NewIntake(store, nil)
 	go func() {
 		workersDone <- messaging.RunDelivery(workerCtx, brokers, []string{events.OrderTopic}, intake.Consume)
@@ -184,9 +201,10 @@ func serve(ctx context.Context) error {
 	go func() { workersDone <- messaging.NewPublisher(store, producer).Run(workerCtx) }()
 	go func() { workersDone <- application.NewMatcher(store, nil).Run(workerCtx) }()
 	go func() { workersDone <- consent.Run(workerCtx) }()
+	go func() { workersDone <- fulfilment.RunAlerts(workerCtx, stallTarget) }()
 	defer func() {
 		stopWorkers()
-		for range 4 {
+		for range 5 {
 			if err := <-workersDone; err != nil {
 				slog.Error("delivery worker stopped")
 			}

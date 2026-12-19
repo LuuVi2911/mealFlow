@@ -83,7 +83,7 @@ func (q *Queries) GetAvailability(ctx context.Context, driverID uuid.UUID) (Driv
 }
 
 const getCommandResult = `-- name: GetCommandResult :one
-SELECT actor_id, idempotency_key, target_kind, target_id, action, response_bytes FROM command_results WHERE actor_id=$1 AND idempotency_key=$2
+SELECT actor_id, idempotency_key, target_kind, target_id, action, response_bytes, request_reason FROM command_results WHERE actor_id=$1 AND idempotency_key=$2
 `
 
 type GetCommandResultParams struct {
@@ -101,6 +101,7 @@ func (q *Queries) GetCommandResult(ctx context.Context, arg GetCommandResultPara
 		&i.TargetID,
 		&i.Action,
 		&i.ResponseBytes,
+		&i.RequestReason,
 	)
 	return i, err
 }

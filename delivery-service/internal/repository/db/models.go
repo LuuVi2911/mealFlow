@@ -25,6 +25,7 @@ type CommandResult struct {
 	TargetID       uuid.UUID
 	Action         string
 	ResponseBytes  []byte
+	RequestReason  string
 }
 
 type Delivery struct {
@@ -108,8 +109,28 @@ type OutboxEvent struct {
 	PublishedAt      pgtype.Timestamptz
 }
 
+type PickupPermission struct {
+	AssignmentID uuid.UUID
+	GrantEventID string
+	GrantedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
+}
+
 type ProcessedEvent struct {
 	EventID     string
 	Fingerprint []byte
 	ProcessedAt pgtype.Timestamptz
+}
+
+type ReviewEntry struct {
+	AssignmentID uuid.UUID
+	DeliveryID   uuid.UUID
+	Stage        string
+	Reason       string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type StallAlert struct {
+	AssignmentID uuid.UUID
+	AlertedAt    pgtype.Timestamptz
 }
