@@ -9,6 +9,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Assignment struct {
+	ID         uuid.UUID
+	DeliveryID uuid.UUID
+	DriverID   uuid.UUID
+	OfferID    uuid.UUID
+	AcceptedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+type CommandResult struct {
+	ActorID        uuid.UUID
+	IdempotencyKey string
+	TargetKind     string
+	TargetID       uuid.UUID
+	Action         string
+	ResponseBytes  []byte
+}
+
 type Delivery struct {
 	ID               uuid.UUID
 	OrderID          uuid.UUID
