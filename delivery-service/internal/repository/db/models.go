@@ -24,6 +24,8 @@ type Delivery struct {
 	CorrelationID    string
 	RequestEventID   string
 	TermsFingerprint []byte
+	RoundNo          int32
+	NextMatchAt      pgtype.Timestamptz
 }
 
 type DeliveryDiagnostic struct {
@@ -38,6 +40,17 @@ type DeliveryDiagnostic struct {
 	EventHeaders    []byte
 	BrokerTimestamp pgtype.Timestamptz
 	RecordedAt      pgtype.Timestamptz
+}
+
+type DeliveryOffer struct {
+	ID         uuid.UUID
+	DeliveryID uuid.UUID
+	DriverID   uuid.UUID
+	RoundNo    int32
+	Status     string
+	Version    int64
+	ReservedAt pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
 }
 
 type DeliveryStatusHistory struct {
@@ -60,6 +73,7 @@ type DriverAvailability struct {
 	Version        int64
 	AvailableSince pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	CurrentOfferID pgtype.UUID
 }
 
 type OutboxEvent struct {

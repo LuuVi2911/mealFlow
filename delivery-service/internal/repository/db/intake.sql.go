@@ -13,8 +13,8 @@ import (
 )
 
 const claimDelivery = `-- name: ClaimDelivery :one
-INSERT INTO deliveries(id,order_id,delivery_ref,pickup_id,pickup_zone,destination_zone,route_version,status,version,created_at,dispatch_deadline,correlation_id,request_event_id,terms_fingerprint)
-VALUES($1,$2,$3,$4,$5,$6,$7,'WAITING_FOR_DRIVER',1,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING id, order_id, delivery_ref, pickup_id, pickup_zone, destination_zone, route_version, status, version, created_at, dispatch_deadline, correlation_id, request_event_id, terms_fingerprint
+INSERT INTO deliveries(id,order_id,delivery_ref,pickup_id,pickup_zone,destination_zone,route_version,status,version,created_at,dispatch_deadline,correlation_id,request_event_id,terms_fingerprint,next_match_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,'WAITING_FOR_DRIVER',1,$8,$9,$10,$11,$12,$8) ON CONFLICT DO NOTHING RETURNING id, order_id, delivery_ref, pickup_id, pickup_zone, destination_zone, route_version, status, version, created_at, dispatch_deadline, correlation_id, request_event_id, terms_fingerprint, round_no, next_match_at
 `
 
 type ClaimDeliveryParams struct {
@@ -63,6 +63,8 @@ func (q *Queries) ClaimDelivery(ctx context.Context, arg ClaimDeliveryParams) (D
 		&i.CorrelationID,
 		&i.RequestEventID,
 		&i.TermsFingerprint,
+		&i.RoundNo,
+		&i.NextMatchAt,
 	)
 	return i, err
 }
@@ -95,7 +97,7 @@ func (q *Queries) DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error)
 }
 
 const findDeliveryIdentities = `-- name: FindDeliveryIdentities :many
-SELECT id, order_id, delivery_ref, pickup_id, pickup_zone, destination_zone, route_version, status, version, created_at, dispatch_deadline, correlation_id, request_event_id, terms_fingerprint FROM deliveries WHERE order_id=$1 OR delivery_ref=$2 ORDER BY id
+SELECT id, order_id, delivery_ref, pickup_id, pickup_zone, destination_zone, route_version, status, version, created_at, dispatch_deadline, correlation_id, request_event_id, terms_fingerprint, round_no, next_match_at FROM deliveries WHERE order_id=$1 OR delivery_ref=$2 ORDER BY id
 `
 
 type FindDeliveryIdentitiesParams struct {
@@ -127,6 +129,8 @@ func (q *Queries) FindDeliveryIdentities(ctx context.Context, arg FindDeliveryId
 			&i.CorrelationID,
 			&i.RequestEventID,
 			&i.TermsFingerprint,
+			&i.RoundNo,
+			&i.NextMatchAt,
 		); err != nil {
 			return nil, err
 		}
@@ -209,7 +213,7 @@ func (q *Queries) InsertDiagnostic(ctx context.Context, arg InsertDiagnosticPara
 }
 
 const lockAvailability = `-- name: LockAvailability :one
-SELECT driver_id, zone_id, status, version, available_since, updated_at FROM driver_availability WHERE driver_id=$1 FOR UPDATE
+SELECT driver_id, zone_id, status, version, available_since, updated_at, current_offer_id FROM driver_availability WHERE driver_id=$1 FOR UPDATE
 `
 
 func (q *Queries) LockAvailability(ctx context.Context, driverID uuid.UUID) (DriverAvailability, error) {
@@ -222,6 +226,7 @@ func (q *Queries) LockAvailability(ctx context.Context, driverID uuid.UUID) (Dri
 		&i.Version,
 		&i.AvailableSince,
 		&i.UpdatedAt,
+		&i.CurrentOfferID,
 	)
 	return i, err
 }
@@ -253,7 +258,7 @@ func (q *Queries) SeedDriver(ctx context.Context, id uuid.UUID) error {
 
 const setAvailability = `-- name: SetAvailability :one
 UPDATE driver_availability SET status=$1,version=version+1,available_since=$2,updated_at=$3
-WHERE driver_id=$4 AND version=$5 AND status IN ('OFFLINE','AVAILABLE') RETURNING driver_id, zone_id, status, version, available_since, updated_at
+WHERE driver_id=$4 AND version=$5 AND status IN ('OFFLINE','AVAILABLE') RETURNING driver_id, zone_id, status, version, available_since, updated_at, current_offer_id
 `
 
 type SetAvailabilityParams struct {
@@ -280,6 +285,7 @@ func (q *Queries) SetAvailability(ctx context.Context, arg SetAvailabilityParams
 		&i.Version,
 		&i.AvailableSince,
 		&i.UpdatedAt,
+		&i.CurrentOfferID,
 	)
 	return i, err
 }
