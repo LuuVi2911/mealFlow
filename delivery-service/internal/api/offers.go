@@ -50,27 +50,9 @@ func (h offerHandler) decision(action string) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "INVALID_REQUEST")
 			return
 		}
-		keys := r.Header.Values("Idempotency-Key")
-		var key string
-		if len(keys) > 1 || len(keys) == 1 && !validRequestID(keys[0]) {
-			writeError(w, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY")
+		key, ok := driverCommandKey(w, r)
+		if !ok || !decodeEmptyCommand(w, r) {
 			return
-		}
-		if len(keys) == 1 {
-			key = keys[0]
-		}
-		// Accept an omitted body or an empty JSON object; no caller-supplied
-		// identifiers or business fields enter the decision.
-		if r.ContentLength != 0 {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "INVALID_REQUEST")
-				return
-			}
-			if !emptyObject(body) {
-				writeError(w, http.StatusBadRequest, "INVALID_REQUEST")
-				return
-			}
 		}
 		result, err := h.consent.Decide(r.Context(), driver, offer, action, key)
 		switch {
@@ -95,4 +77,28 @@ func emptyObject(raw []byte) bool {
 	}
 	var fields map[string]json.RawMessage
 	return json.Unmarshal(raw, &fields) == nil && fields != nil && len(fields) == 0
+}
+
+func driverCommandKey(w http.ResponseWriter, r *http.Request) (string, bool) {
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) > 1 || len(keys) == 1 && !validRequestID(keys[0]) {
+		writeError(w, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY")
+		return "", false
+	}
+	if len(keys) == 1 {
+		return keys[0], true
+	}
+	return "", true
+}
+
+func decodeEmptyCommand(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength == 0 {
+		return true
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	if err != nil || !emptyObject(body) {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST")
+		return false
+	}
+	return true
 }
