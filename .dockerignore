@@ -15,3 +15,11 @@ coverage
 /AGENTS.md
 /agent/
 /skills-lock.json
+
+# Build from source modules only; exclude all local runtime data.
+.local/
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.local/
