@@ -30,7 +30,7 @@ type Handler struct {
 type requestKey struct{}
 type identity struct{ requestID, correlationID string }
 
-func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(context.Context) error, quotes *application.Quotes) http.Handler {
+func NewRouter(drafts *application.Drafts, verifier *auth.Verifier, ready func(context.Context) error, quotes *application.Quotes) *chi.Mux {
 	h := &Handler{drafts: drafts, verifier: verifier, ready: ready, quotes: quotes}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)

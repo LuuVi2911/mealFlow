@@ -90,7 +90,11 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	drafts := application.NewDrafts(store, nil)
-	server := &http.Server{Handler: api.NewRouter(drafts, verifier, store.Ready, application.NewQuotes(drafts, quoteClient)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	router := api.NewRouter(drafts, verifier, store.Ready, application.NewQuotes(drafts, quoteClient))
+	if err := api.RegisterDeliveryDetails(router, store, os.Getenv("ORDER_DELIVERY_SERVICE_TOKEN")); err != nil {
+		return err
+	}
+	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workflow := application.NewWorkflow(drafts)
 	inbox, err := application.NewInbox(store, messaging.WorkflowGroup, workflow.Handle, application.DefaultReplayPolicy(), nil)
 	if err != nil {

@@ -11,6 +11,35 @@ import (
 	"github.com/google/uuid"
 )
 
+const getFrozenDeliveryDetails = `-- name: GetFrozenDeliveryDetails :one
+SELECT order_id,delivery_ref,destination_id,delivery_instructions FROM order_snapshots
+WHERE order_id=$1 AND delivery_ref=$2
+`
+
+type GetFrozenDeliveryDetailsParams struct {
+	OrderID     uuid.UUID
+	DeliveryRef uuid.UUID
+}
+
+type GetFrozenDeliveryDetailsRow struct {
+	OrderID              uuid.UUID
+	DeliveryRef          uuid.UUID
+	DestinationID        string
+	DeliveryInstructions string
+}
+
+func (q *Queries) GetFrozenDeliveryDetails(ctx context.Context, arg GetFrozenDeliveryDetailsParams) (GetFrozenDeliveryDetailsRow, error) {
+	row := q.db.QueryRow(ctx, getFrozenDeliveryDetails, arg.OrderID, arg.DeliveryRef)
+	var i GetFrozenDeliveryDetailsRow
+	err := row.Scan(
+		&i.OrderID,
+		&i.DeliveryRef,
+		&i.DestinationID,
+		&i.DeliveryInstructions,
+	)
+	return i, err
+}
+
 const getOrderSnapshot = `-- name: GetOrderSnapshot :one
 SELECT order_id, quote_id, restaurant_id, restaurant_note, delivery_method, destination_id, delivery_instructions, delivery_ref, pickup_id, pickup_zone, destination_zone, menu_version, route_version, menu_terms, route_terms, estimated_minutes, currency, subtotal_minor, delivery_fee_minor, total_minor, terms_fingerprint, accepted_at FROM order_snapshots WHERE order_id=$1
 `
