@@ -50,6 +50,6 @@ UPDATE menus SET version=version+1 WHERE restaurant_id=$1;
 UPDATE restaurants SET description=$3,version=version+1
 WHERE id=$1 AND owner_user_id=$2 AND version=$4 AND NOT archived RETURNING *;
 
--- name: AddCatalogEvent :exec
+-- name: AddOutboxEvent :exec
 INSERT INTO outbox_events (event_id,topic,partition_key,aggregate_id,aggregate_kind,aggregate_version,ordinal,event_bytes)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8);

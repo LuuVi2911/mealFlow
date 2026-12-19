@@ -1,0 +1,19 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return apply(s.queries.WithTx(tx)) })
+}
+
+func Timestamp(at time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: at.UTC(), Valid: !at.IsZero()}
+}
+func NullableText(value string) pgtype.Text { return pgtype.Text{String: value, Valid: value != ""} }

@@ -201,5 +201,5 @@ func addEvent(ctx context.Context, q *db.Queries, cmd Command, eventType, kind s
 	if _, _, err := events.Decode(raw); err != nil {
 		return fmt.Errorf("validate catalog event: %w", err)
 	}
-	return q.AddCatalogEvent(ctx, db.AddCatalogEventParams{EventID: eventID, Topic: events.RestaurantTopic, PartitionKey: envelope.PartitionKey, AggregateID: id, AggregateKind: kind, AggregateVersion: version, EventBytes: raw})
+	return q.AddOutboxEvent(ctx, db.AddOutboxEventParams{EventID: eventID, Topic: events.RestaurantTopic, PartitionKey: envelope.PartitionKey, AggregateID: id, AggregateKind: kind, AggregateVersion: version, EventBytes: raw})
 }

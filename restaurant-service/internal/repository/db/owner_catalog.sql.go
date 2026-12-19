@@ -11,12 +11,12 @@ import (
 	"github.com/google/uuid"
 )
 
-const addCatalogEvent = `-- name: AddCatalogEvent :exec
+const addOutboxEvent = `-- name: AddOutboxEvent :exec
 INSERT INTO outbox_events (event_id,topic,partition_key,aggregate_id,aggregate_kind,aggregate_version,ordinal,event_bytes)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 `
 
-type AddCatalogEventParams struct {
+type AddOutboxEventParams struct {
 	EventID          uuid.UUID
 	Topic            string
 	PartitionKey     string
@@ -27,8 +27,8 @@ type AddCatalogEventParams struct {
 	EventBytes       []byte
 }
 
-func (q *Queries) AddCatalogEvent(ctx context.Context, arg AddCatalogEventParams) error {
-	_, err := q.db.Exec(ctx, addCatalogEvent,
+func (q *Queries) AddOutboxEvent(ctx context.Context, arg AddOutboxEventParams) error {
+	_, err := q.db.Exec(ctx, addOutboxEvent,
 		arg.EventID,
 		arg.Topic,
 		arg.PartitionKey,
