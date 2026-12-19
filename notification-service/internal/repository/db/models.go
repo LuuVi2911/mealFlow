@@ -24,12 +24,17 @@ type Notification struct {
 }
 
 type NotificationDelivery struct {
-	ID             uuid.UUID
-	NotificationID uuid.UUID
-	Status         string
-	Attempts       int32
-	NextAttemptAt  pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
+	ID                  uuid.UUID
+	NotificationID      uuid.UUID
+	Status              string
+	Attempts            int32
+	NextAttemptAt       pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	LeaseToken          pgtype.UUID
+	LeaseUntil          pgtype.Timestamptz
+	AttemptedLeaseToken pgtype.UUID
+	LastResult          string
+	TerminalAt          pgtype.Timestamptz
 }
 
 type NotificationDiagnostic struct {
@@ -68,4 +73,9 @@ type ProcessedEvent struct {
 type RecipientCursor struct {
 	RecipientID uuid.UUID
 	LastCursor  int64
+}
+
+type SimulatedSendReceipt struct {
+	DeliveryID uuid.UUID
+	SentAt     pgtype.Timestamptz
 }

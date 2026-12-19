@@ -79,6 +79,10 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	inbox := application.NewNotifications(store, nil)
+	sender, err := senderFromEnv(store)
+	if err != nil {
+		return err
+	}
 	router := api.NewRouter(inbox, verifier, store.Ready)
 	brokerConfig := os.Getenv("NOTIFICATION_KAFKA_BROKERS")
 	if brokerConfig == "" {
@@ -101,14 +105,15 @@ func serve(ctx context.Context) error {
 	defer listener.Close()
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stop := context.WithCancel(ctx)
-	workers := make(chan error, 2)
+	workers := make(chan error, 3)
 	go func() {
 		workers <- messaging.RunNotification(workerCtx, brokers, []string{events.OrderTopic, events.RestaurantTopic, events.DeliveryTopic}, inbox.Consume)
 	}()
 	go func() { workers <- messaging.NewPublisher(store, producer).Run(workerCtx) }()
+	go func() { workers <- sender.Run(workerCtx) }()
 	defer func() {
 		stop()
-		for range 2 {
+		for range 3 {
 			if err := <-workers; err != nil {
 				slog.Error("notification worker stopped")
 			}

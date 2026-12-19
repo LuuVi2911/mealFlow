@@ -43,6 +43,10 @@ func TestNotificationService(t *testing.T) {
 	t.Setenv("NOTIFICATION_MIGRATION_DATABASE_URL", database.MigrationURL)
 	t.Setenv("NOTIFICATION_KAFKA_BROKERS", brokers[0])
 	t.Setenv("NOTIFICATION_JWT_PUBLIC_KEY_FILE", path)
+	t.Setenv("NOTIFICATION_SENDER_FIXTURE_FILE", "")
+	t.Setenv("NOTIFICATION_SENDER_MAX_ATTEMPTS", "3")
+	t.Setenv("NOTIFICATION_SENDER_LEASE_DURATION", "10s")
+	t.Setenv("NOTIFICATION_SENDER_RETRY_DELAY", "1s")
 	if err := run(ctx, []string{"migrate"}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +118,7 @@ func TestNotificationService(t *testing.T) {
 	}
 	waitFor("committed outbox publication", func() (bool, error) {
 		var count int
-		err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL").Scan(&count)
+		err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL AND aggregate_version=1").Scan(&count)
 		return count == 1, err
 	})
 	token, err := tokens.Issue(customer.String(), auth.Customer)
@@ -135,6 +139,11 @@ func TestNotificationService(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&inbox); err != nil || res.StatusCode != 200 || len(inbox) != 1 || inbox[0].SourceEventID != event.EventID {
 		t.Fatalf("live inbox %d %v %v", res.StatusCode, inbox, err)
 	}
+	waitFor("simulated sender result", func() (bool, error) {
+		var count int
+		err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL AND aggregate_version=2").Scan(&count)
+		return count == 1, err
+	})
 	t.Log("normal migrate/serve, readiness, real broker intake and outbox, authenticated list, graceful worker drain")
 }
 

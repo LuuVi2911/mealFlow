@@ -23,12 +23,14 @@ type Notifications struct {
 	clock Clock
 }
 
+func databaseClock(ctx context.Context, q *db.Queries) (time.Time, error) {
+	at, err := q.DatabaseClock(ctx)
+	return at.Time.UTC(), err
+}
+
 func NewNotifications(store *repository.Store, clock Clock) *Notifications {
 	if clock == nil {
-		clock = func(ctx context.Context, q *db.Queries) (time.Time, error) {
-			at, err := q.DatabaseClock(ctx)
-			return at.Time.UTC(), err
-		}
+		clock = databaseClock
 	}
 	return &Notifications{store: store, clock: clock}
 }
