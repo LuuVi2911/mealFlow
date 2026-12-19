@@ -14,7 +14,9 @@ import (
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/search-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/application"
+	"github.com/LuuVi2911/mealFlow/search-service/internal/elasticsearch"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/repository/migrations"
@@ -69,7 +71,17 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	catalog := application.NewCatalog(store)
+	endpoint := os.Getenv("SEARCH_ELASTICSEARCH_URL")
+	if endpoint == "" {
+		endpoint = "http://127.0.0.1:9200"
+	}
+	index, err := elasticsearch.New(endpoint)
+	if err != nil {
+		return err
+	}
+	indexer := application.NewIndexer(store, index)
 	router := http.NewServeMux()
+	router.Handle("GET /search", api.NewSearch(index))
 	router.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	router.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		check, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -96,11 +108,14 @@ func serve(ctx context.Context) error {
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stop := context.WithCancel(ctx)
 	workers := make(chan error, 1)
+	indexingDone := make(chan struct{})
+	go func() { defer close(indexingDone); indexer.Run(workerCtx) }()
 	go func() {
 		workers <- messaging.RunSearch(workerCtx, strings.Split(brokers, ","), []string{events.RestaurantTopic}, catalog.Consume)
 	}()
 	defer func() {
 		stop()
+		<-indexingDone
 		if err := <-workers; err != nil {
 			slog.Error("search worker stopped")
 		}

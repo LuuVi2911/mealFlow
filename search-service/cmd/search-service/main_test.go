@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -24,6 +25,9 @@ func TestSearchService(t *testing.T) {
 	database := testutil.NewDatabase(t, ctx)
 	brokers := testutil.KafkaBrokers(t, ctx, events.RestaurantTopic)
 	address := testutil.FreeAddress(t)
+	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer es.Close()
+	t.Setenv("SEARCH_ELASTICSEARCH_URL", es.URL)
 	t.Setenv("SEARCH_HTTP_ADDR", address)
 	t.Setenv("SEARCH_DATABASE_URL", database.RuntimeURL)
 	t.Setenv("SEARCH_MIGRATION_DATABASE_URL", database.MigrationURL)
@@ -103,7 +107,7 @@ func TestSearchService(t *testing.T) {
 	send("food-item.created", food, map[string]any{"restaurantId": restaurant, "foodId": food, "sourceVersion": 1, "archived": false, "snapshot": map[string]any{"name": "Soup", "description": "Synthetic", "unitPriceMinor": 1200, "currency": "EUR", "available": true, "categoryId": uuid.New()}})
 	waitFor("durable projection", func() (bool, error) {
 		var count int
-		err := database.Runtime.QueryRow(ctx, `SELECT count(*) FROM indexing_jobs j JOIN food_projections f ON f.id=j.food_id WHERE f.id=$1 AND f.source_version=1 AND j.document_version=1 AND j.status='PENDING'`, food).Scan(&count)
+		err := database.Runtime.QueryRow(ctx, `SELECT count(*) FROM indexing_jobs j JOIN food_projections f ON f.id=j.food_id WHERE f.id=$1 AND f.source_version=1 AND j.document_version=1 AND j.status IN ('PENDING','LEASED')`, food).Scan(&count)
 		return count == 1, err
 	})
 	t.Log("normal Search migrate/serve, readiness, real Kafka catalog input and durable indexing job, graceful stop")
