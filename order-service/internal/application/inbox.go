@@ -317,3 +317,34 @@ func (i *Inbox) RunReplay(ctx context.Context, interval time.Duration) error {
 	}
 	return nil
 }
+
+var errInvalidReconciledPayment = errors.New("invalid reconciled payment outcome")
+
+// ApplyReconciledPayment shares the Kafka inbox's receipt identity and handler
+// savepoint. There are no synthetic broker coordinates for an HTTP lookup;
+// rejected or deferred results roll back the receipt and are recorded by the
+// reconciliation worker with the original outcome bytes.
+func (i *Inbox) ApplyReconciledPayment(ctx context.Context, orderID uuid.UUID, raw []byte) error {
+	envelope, route, err := events.Decode(raw)
+	if err != nil || route.Topic != events.PaymentTopic || route.Consumer != "order-service" || envelope.OrderID != orderID.String() || (envelope.EventType != "payment.authorized" && envelope.EventType != "payment.failed") {
+		return errInvalidReconciledPayment
+	}
+	return i.store.WithTransaction(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{ConsumerName: i.name, EventID: envelope.EventID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		outcome, err := i.runHandler(ctx, tx, envelope)
+		if err != nil {
+			return err
+		}
+		if outcome.kind != outcomeApplied {
+			return errInvalidReconciledPayment
+		}
+		return nil
+	})
+}

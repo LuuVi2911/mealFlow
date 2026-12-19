@@ -32,6 +32,7 @@ func TestPaymentDecision(t *testing.T) {
 	t.Setenv("PAYMENT_KAFKA_BROKERS", brokers[0])
 	t.Setenv("PAYMENT_HTTP_ADDR", address)
 	t.Setenv("PAYMENT_DECISION_FIXTURE_FILE", fixture)
+	t.Setenv("PAYMENT_ORDER_SERVICE_TOKEN", "fixture-order-token")
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- run(workerCtx, []string{"serve"}) }()

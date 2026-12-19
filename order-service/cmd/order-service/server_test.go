@@ -46,6 +46,8 @@ func TestOrderHTTPStartup(t *testing.T) {
 	t.Setenv("ORDER_KAFKA_BROKERS", "127.0.0.1:1")
 	t.Setenv("RESTAURANT_ORDER_SERVICE_TOKEN", "fixture-restaurant")
 	t.Setenv("DELIVERY_ORDER_SERVICE_TOKEN", "fixture-delivery")
+	t.Setenv("PAYMENT_ORDER_SERVICE_TOKEN", "fixture-payment")
+	t.Setenv("ORDER_PAYMENT_URL", "http://127.0.0.1:1")
 	t.Setenv("ORDER_RESTAURANT_URL", "http://127.0.0.1:1")
 	t.Setenv("ORDER_DELIVERY_URL", "http://127.0.0.1:1")
 	serverCtx, stop := context.WithCancel(ctx)
