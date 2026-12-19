@@ -1,0 +1,74 @@
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/google/uuid"
+)
+
+const ChannelInApp = "IN_APP"
+
+var ErrNotificationNotFound = errors.New("notification not found")
+
+type NotificationView struct {
+	ID            uuid.UUID       `json:"id"`
+	SourceEventID string          `json:"sourceEventId"`
+	OrderID       uuid.UUID       `json:"orderId"`
+	Type          string          `json:"type"`
+	Channel       string          `json:"channel"`
+	Cursor        int64           `json:"cursor"`
+	Payload       json.RawMessage `json:"payload"`
+	CreatedAt     time.Time       `json:"createdAt"`
+	ReadAt        *time.Time      `json:"readAt,omitempty"`
+}
+
+func NotificationSource(kind string) bool {
+	switch kind {
+	case "order.progress-updated", "restaurant.ticket-created", "delivery.offer-created":
+		return true
+	default:
+		return false
+	}
+}
+
+// Recipient decodes the role-specific source, never caller-provided identity.
+// The versioned payload schema restricts each variant to its safe fields.
+func Recipient(event events.Envelope) (uuid.UUID, bool) {
+	var recipient uuid.UUID
+	switch event.EventType {
+	case "order.progress-updated":
+		var p struct {
+			CustomerID   uuid.UUID `json:"customerId"`
+			OrderVersion int64     `json:"orderVersion"`
+		}
+		if json.Unmarshal(event.Payload, &p) != nil || p.OrderVersion != event.AggregateVersion || event.AggregateID != event.OrderID {
+			return uuid.Nil, false
+		}
+		recipient = p.CustomerID
+	case "restaurant.ticket-created":
+		var p struct {
+			OwnerUserID      uuid.UUID `json:"ownerUserId"`
+			TicketID         uuid.UUID `json:"ticketId"`
+			RestaurantID     uuid.UUID `json:"restaurantId"`
+			ResponseDeadline time.Time `json:"responseDeadline"`
+		}
+		if json.Unmarshal(event.Payload, &p) != nil || p.TicketID == uuid.Nil || p.RestaurantID == uuid.Nil || p.ResponseDeadline.IsZero() || event.AggregateVersion != 1 {
+			return uuid.Nil, false
+		}
+		recipient = p.OwnerUserID
+	case "delivery.offer-created":
+		var p struct {
+			DriverID  uuid.UUID `json:"driverId"`
+			OfferID   uuid.UUID `json:"offerId"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		}
+		if json.Unmarshal(event.Payload, &p) != nil || p.OfferID == uuid.Nil || p.ExpiresAt.IsZero() || event.AggregateVersion != 1 {
+			return uuid.Nil, false
+		}
+		recipient = p.DriverID
+	}
+	return recipient, recipient != uuid.Nil
+}
