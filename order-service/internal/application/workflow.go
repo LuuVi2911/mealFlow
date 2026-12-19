@@ -29,6 +29,12 @@ func (w *Workflow) Handle(ctx context.Context, q *db.Queries, event events.Envel
 	switch event.EventType {
 	case "payment.authorized", "payment.failed":
 		return w.payment(ctx, q, event)
+	case "delivery.offer-created":
+		return w.offer(ctx, q, event)
+	case "restaurant.order-accepted", "restaurant.order-rejected", "restaurant.preparation-started", "restaurant.food-ready", "restaurant.ticket-cancelled":
+		return w.kitchen(ctx, q, event)
+	case "delivery.driver-assigned", "delivery.order-picked-up", "delivery.started", "delivery.completed", "delivery.failed":
+		return w.delivery(ctx, q, event)
 	default:
 		return Rejected("UNSUPPORTED_WORKFLOW_EVENT"), nil
 	}

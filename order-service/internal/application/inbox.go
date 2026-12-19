@@ -85,7 +85,7 @@ func (i *Inbox) Consume(ctx context.Context, record domain.BrokerRecord) error {
 	if route.Topic != record.Topic || envelope.PartitionKey != string(record.Key) {
 		return i.diagnose(ctx, record, "INVALID_ROUTE")
 	}
-	if route.Consumer != "order-service" {
+	if !orderWorkflowEvent(envelope, route) {
 		return nil
 	}
 	return i.store.WithTransaction(ctx, func(tx pgx.Tx) error {
@@ -124,6 +124,12 @@ func (i *Inbox) Consume(ctx context.Context, record domain.BrokerRecord) error {
 			return errors.New("unknown workflow outcome")
 		}
 	})
+}
+
+// Offers also reach Notification. Order needs the supporting fact for the
+// assignment's causation chain, without a customer-visible state change.
+func orderWorkflowEvent(envelope events.Envelope, route events.Route) bool {
+	return route.Consumer == "order-service" || envelope.EventType == "delivery.offer-created"
 }
 
 // A handler that defers or rejects cannot accidentally commit a partial effect.
@@ -224,7 +230,7 @@ func (i *Inbox) ReplayDue(ctx context.Context) (bool, error) {
 		if record.Key == nil && decodeErr == nil {
 			record.Key = []byte(envelope.PartitionKey)
 		} // O01 pending rows did not retain the key.
-		if decodeErr != nil || route.Topic != record.Topic || envelope.PartitionKey != string(record.Key) || route.Consumer != "order-service" || envelope.EventID != pending.EventID || envelope.OrderID != pending.OrderID.String() {
+		if decodeErr != nil || route.Topic != record.Topic || envelope.PartitionKey != string(record.Key) || !orderWorkflowEvent(envelope, route) || envelope.EventID != pending.EventID || envelope.OrderID != pending.OrderID.String() {
 			if err := i.recordDiagnostic(ctx, q, record, "INVALID_DEFERRED_EVENT"); err != nil {
 				return err
 			}
