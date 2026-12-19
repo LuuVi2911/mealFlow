@@ -24,6 +24,20 @@ type handler struct {
 }
 
 func NewRouter(notifications *application.Notifications, verifier *auth.Verifier, ready func(context.Context) error) *chi.Mux {
+	return NewRouterWithStreamPolicy(notifications, verifier, ready, DefaultStreamPolicy())
+}
+
+func NewRouterWithStreamPolicy(notifications *application.Notifications, verifier *auth.Verifier, ready func(context.Context) error, policy StreamPolicy) *chi.Mux {
+	defaults := DefaultStreamPolicy()
+	if policy.PollInterval <= 0 {
+		policy.PollInterval = defaults.PollInterval
+	}
+	if policy.HeartbeatInterval <= 0 {
+		policy.HeartbeatInterval = defaults.HeartbeatInterval
+	}
+	if policy.WriteTimeout <= 0 {
+		policy.WriteTimeout = defaults.WriteTimeout
+	}
 	h := handler{notifications: notifications, verifier: verifier}
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {
@@ -50,6 +64,7 @@ func NewRouter(notifications *application.Notifications, verifier *auth.Verifier
 	})
 	router.Get("/notifications", h.list)
 	router.Post("/notifications/{id}/read", h.read)
+	router.Get("/notifications/stream", h.stream(policy))
 	return router
 }
 

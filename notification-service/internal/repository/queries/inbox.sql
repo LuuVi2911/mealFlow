@@ -16,8 +16,8 @@ INSERT INTO recipient_cursors(recipient_id,last_cursor) VALUES($1,1)
 ON CONFLICT(recipient_id) DO UPDATE SET last_cursor=recipient_cursors.last_cursor+1 RETURNING last_cursor;
 
 -- name: InsertNotification :one
-INSERT INTO notifications(id,source_event_id,recipient_id,channel,cursor,order_id,source_type,correlation_id,payload,created_at)
-VALUES($1,$2,$3,'IN_APP',$4,$5,$6,$7,$8,$9) RETURNING *;
+INSERT INTO notifications(id,source_event_id,recipient_id,channel,cursor,order_id,source_type,correlation_id,payload,created_at,order_version,stream_visible)
+VALUES($1,$2,$3,'IN_APP',$4,$5,$6,$7,$8,$9,sqlc.narg(order_version),sqlc.arg(stream_visible)) RETURNING *;
 
 -- name: InsertDeliveryJob :exec
 INSERT INTO notification_deliveries(id,notification_id,status,next_attempt_at,created_at) VALUES($1,$2,'PENDING',$3,$3);

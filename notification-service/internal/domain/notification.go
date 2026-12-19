@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"time"
@@ -19,6 +20,7 @@ type NotificationView struct {
 	OrderID       uuid.UUID       `json:"orderId"`
 	Type          string          `json:"type"`
 	Channel       string          `json:"channel"`
+	StreamVisible bool            `json:"-"`
 	Cursor        int64           `json:"cursor"`
 	Payload       json.RawMessage `json:"payload"`
 	CreatedAt     time.Time       `json:"createdAt"`
@@ -71,4 +73,27 @@ func Recipient(event events.Envelope) (uuid.UUID, bool) {
 		recipient = p.DriverID
 	}
 	return recipient, recipient != uuid.Nil
+}
+
+// StreamData exposes the safe fact fields to their addressed recipient. The
+// SSE progress contract names its order status "status" and includes orderId.
+func (n NotificationView) StreamData() (json.RawMessage, error) {
+	var fields map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(n.Payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, errors.New("invalid notification payload")
+	}
+	delete(fields, "customerId")
+	delete(fields, "ownerUserId")
+	delete(fields, "driverId")
+	fields["orderId"] = n.OrderID
+	if n.Type == "order.progress-updated" {
+		fields["status"] = fields["orderStatus"]
+		delete(fields, "orderStatus")
+	}
+	return json.Marshal(fields)
 }
