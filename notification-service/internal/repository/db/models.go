@@ -21,6 +21,8 @@ type Notification struct {
 	Payload       []byte
 	CreatedAt     pgtype.Timestamptz
 	ReadAt        pgtype.Timestamptz
+	OrderVersion  pgtype.Int8
+	StreamVisible bool
 }
 
 type NotificationDelivery struct {
@@ -73,6 +75,12 @@ type ProcessedEvent struct {
 type RecipientCursor struct {
 	RecipientID uuid.UUID
 	LastCursor  int64
+}
+
+type RecipientOrderVersion struct {
+	RecipientID uuid.UUID
+	OrderID     uuid.UUID
+	LastVersion int64
 }
 
 type SimulatedSendReceipt struct {

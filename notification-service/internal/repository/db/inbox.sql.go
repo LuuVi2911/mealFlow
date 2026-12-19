@@ -112,8 +112,8 @@ func (q *Queries) InsertDiagnostic(ctx context.Context, arg InsertDiagnosticPara
 }
 
 const insertNotification = `-- name: InsertNotification :one
-INSERT INTO notifications(id,source_event_id,recipient_id,channel,cursor,order_id,source_type,correlation_id,payload,created_at)
-VALUES($1,$2,$3,'IN_APP',$4,$5,$6,$7,$8,$9) RETURNING id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at
+INSERT INTO notifications(id,source_event_id,recipient_id,channel,cursor,order_id,source_type,correlation_id,payload,created_at,order_version,stream_visible)
+VALUES($1,$2,$3,'IN_APP',$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible
 `
 
 type InsertNotificationParams struct {
@@ -126,6 +126,8 @@ type InsertNotificationParams struct {
 	CorrelationID string
 	Payload       []byte
 	CreatedAt     pgtype.Timestamptz
+	OrderVersion  pgtype.Int8
+	StreamVisible bool
 }
 
 func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) (Notification, error) {
@@ -139,6 +141,8 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		arg.CorrelationID,
 		arg.Payload,
 		arg.CreatedAt,
+		arg.OrderVersion,
+		arg.StreamVisible,
 	)
 	var i Notification
 	err := row.Scan(
@@ -153,6 +157,8 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		&i.Payload,
 		&i.CreatedAt,
 		&i.ReadAt,
+		&i.OrderVersion,
+		&i.StreamVisible,
 	)
 	return i, err
 }
@@ -186,7 +192,7 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) erro
 }
 
 const listNotifications = `-- name: ListNotifications :many
-SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at FROM notifications WHERE recipient_id=$1 AND cursor>$2
+SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible FROM notifications WHERE recipient_id=$1 AND cursor>$2
 ORDER BY cursor LIMIT $3
 `
 
@@ -217,6 +223,8 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 			&i.Payload,
 			&i.CreatedAt,
 			&i.ReadAt,
+			&i.OrderVersion,
+			&i.StreamVisible,
 		); err != nil {
 			return nil, err
 		}
@@ -229,7 +237,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 }
 
 const lockNotification = `-- name: LockNotification :one
-SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at FROM notifications WHERE id=$1 AND recipient_id=$2 FOR UPDATE
+SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible FROM notifications WHERE id=$1 AND recipient_id=$2 FOR UPDATE
 `
 
 type LockNotificationParams struct {
@@ -252,13 +260,15 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 		&i.Payload,
 		&i.CreatedAt,
 		&i.ReadAt,
+		&i.OrderVersion,
+		&i.StreamVisible,
 	)
 	return i, err
 }
 
 const markRead = `-- name: MarkRead :one
 UPDATE notifications SET read_at=$1
-WHERE id=$2 AND recipient_id=$3 AND read_at IS NULL RETURNING id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at
+WHERE id=$2 AND recipient_id=$3 AND read_at IS NULL RETURNING id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible
 `
 
 type MarkReadParams struct {
@@ -282,6 +292,8 @@ func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) (Notificatio
 		&i.Payload,
 		&i.CreatedAt,
 		&i.ReadAt,
+		&i.OrderVersion,
+		&i.StreamVisible,
 	)
 	return i, err
 }

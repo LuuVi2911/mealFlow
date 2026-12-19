@@ -58,7 +58,7 @@ func StartGateway(t *testing.T, ctx context.Context, upstream string, public ed2
 	}
 	address := FreeAddress(t)
 	process := exec.Command(binary)
-	process.Env = append(env, "GATEWAY_HTTP_ADDR="+address, "GATEWAY_JWT_PUBLIC_KEY_FILE="+keyPath, "GATEWAY_NOTIFICATION_URL="+upstream, `GATEWAY_TRAFFIC_CONFIG={"Checkout":{"PerMinute":120,"Burst":50},"Commands":{"PerMinute":120,"Burst":50},"ProtectedIP":{"PerMinute":240,"Burst":100},"Other":{"PerMinute":120,"Burst":50}}`)
+	process.Env = append(env, "GATEWAY_HTTP_ADDR="+address, "GATEWAY_JWT_PUBLIC_KEY_FILE="+keyPath, "GATEWAY_NOTIFICATION_URL="+upstream, `GATEWAY_TRAFFIC_CONFIG={"Checkout":{"PerMinute":120,"Burst":50},"Commands":{"PerMinute":120,"Burst":50},"Stream":{"PerMinute":120,"Burst":50},"ProtectedIP":{"PerMinute":240,"Burst":100},"Other":{"PerMinute":120,"Burst":50}}`)
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}

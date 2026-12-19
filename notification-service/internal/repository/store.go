@@ -18,8 +18,14 @@ func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return apply(db.New(tx)) })
 }
 
+// WithSnapshot gives stream reads one consistent recipient cursor window and
+// batch. The transaction closes before any response is written.
+func (s *Store) WithSnapshot(ctx context.Context, apply func(*db.Queries) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return apply(db.New(tx)) })
+}
+
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, "SELECT 1 FROM recipient_cursors,notifications,notification_deliveries,simulated_send_receipts,processed_events,notification_diagnostics,outbox_events WHERE false")
+	_, err := s.pool.Exec(ctx, "SELECT 1 FROM recipient_cursors,recipient_order_versions,notifications,notification_deliveries,simulated_send_receipts,processed_events,notification_diagnostics,outbox_events WHERE false")
 	return err
 }
 

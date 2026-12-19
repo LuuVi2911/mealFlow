@@ -14,6 +14,7 @@ import (
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/repository/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Clock func(context.Context, *db.Queries) (time.Time, error)
@@ -74,11 +75,22 @@ func (n *Notifications) Consume(ctx context.Context, record domain.BrokerRecord)
 		if err != nil {
 			return err
 		}
+		streamVisible := true
+		var orderVersion pgtype.Int8
+		if event.EventType == "order.progress-updated" {
+			orderVersion = pgtype.Int8{Int64: event.AggregateVersion, Valid: true}
+			_, err := q.AdvanceOrderVersion(ctx, db.AdvanceOrderVersionParams{RecipientID: recipient, OrderID: orderID, LastVersion: event.AggregateVersion})
+			if errors.Is(err, pgx.ErrNoRows) {
+				streamVisible = false
+			} else if err != nil {
+				return err
+			}
+		}
 		now, err := n.clock(ctx, q)
 		if err != nil {
 			return err
 		}
-		row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: orderID, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now)})
+		row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: orderID, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now), OrderVersion: orderVersion, StreamVisible: streamVisible})
 		if err != nil {
 			return err
 		}
@@ -147,7 +159,7 @@ func (n *Notifications) MarkRead(ctx context.Context, recipient, id uuid.UUID) (
 }
 
 func view(row db.Notification) domain.NotificationView {
-	result := domain.NotificationView{ID: row.ID, SourceEventID: row.SourceEventID, OrderID: row.OrderID, Type: row.SourceType, Channel: row.Channel, Cursor: row.Cursor, Payload: row.Payload, CreatedAt: row.CreatedAt.Time.UTC()}
+	result := domain.NotificationView{ID: row.ID, SourceEventID: row.SourceEventID, OrderID: row.OrderID, Type: row.SourceType, Channel: row.Channel, Cursor: row.Cursor, Payload: row.Payload, CreatedAt: row.CreatedAt.Time.UTC(), StreamVisible: row.StreamVisible}
 	if row.ReadAt.Valid {
 		at := row.ReadAt.Time.UTC()
 		result.ReadAt = &at

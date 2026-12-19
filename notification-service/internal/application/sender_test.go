@@ -66,7 +66,35 @@ func TestNotificationLeaseRecovery(t *testing.T) {
 		}
 		return job
 	}
-	success := create(successRecipient)
+	// Seed the actual v1 row shape before the new schema is applied. Current
+	// notification intake requires the v3 order-version table.
+	success, notificationID, orderID, sourceID := uuid.New(), uuid.New(), uuid.New(), uuid.NewString()
+	now, _ := clock(ctx, nil)
+	payload, err := json.Marshal(map[string]any{"customerId": successRecipient, "orderVersion": 1, "orderStatus": "DRAFT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, "INSERT INTO recipient_cursors(recipient_id,last_cursor) VALUES($1,1)", successRecipient); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO notifications(id,source_event_id,recipient_id,channel,cursor,order_id,source_type,correlation_id,payload,created_at) VALUES($1,$2,$3,'IN_APP',1,$4,'order.progress-updated','fixture',$5,$6)`, notificationID, sourceID, successRecipient, orderID, payload, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO notification_deliveries(id,notification_id,status,next_attempt_at,created_at) VALUES($1,$2,'PENDING',$3,$3)`, success, notificationID, now); err != nil {
+		t.Fatal(err)
+	}
+	createdPayload, err := json.Marshal(map[string]any{"notificationId": notificationID, "channel": "IN_APP", "resultCode": "CREATED"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventID := uuid.New()
+	raw, err := json.Marshal(events.Envelope{EventID: eventID.String(), EventType: "notification.created", EventVersion: 1, OccurredAt: now, Producer: "notification-service", AggregateID: notificationID.String(), AggregateVersion: 1, OrderID: orderID.String(), PartitionKey: orderID.String(), CorrelationID: "fixture", CausationID: sourceID, Payload: createdPayload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Runtime.Exec(ctx, `INSERT INTO outbox_events(event_id,topic,partition_key,aggregate_id,order_id,aggregate_version,ordinal,event_bytes,created_at) VALUES($1,'mealflow.notification.events.v1',$2,$3,$4,1,0,$5,$6)`, eventID, orderID.String(), notificationID, orderID, raw, now); err != nil {
+		t.Fatal(err)
+	}
 	if err := migrations.Up(database.MigrationURL); err != nil {
 		t.Fatal(err)
 	}
