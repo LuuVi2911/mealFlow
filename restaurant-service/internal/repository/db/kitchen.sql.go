@@ -31,7 +31,7 @@ func (q *Queries) ClaimKitchenReceipt(ctx context.Context, arg ClaimKitchenRecei
 
 const claimTicket = `-- name: ClaimTicket :one
 INSERT INTO restaurant_orders(id,order_id,restaurant_id,owner_user_id,status,version,restaurant_note,created_at,response_deadline,correlation_id,request_event_id,terms_fingerprint)
-VALUES ($1,$2,$3,$4,'PENDING',1,$5,$6,$7,$8,$9,$10) ON CONFLICT(order_id) DO NOTHING RETURNING id, order_id, restaurant_id, owner_user_id, status, version, restaurant_note, created_at, response_deadline, correlation_id, request_event_id, terms_fingerprint
+VALUES ($1,$2,$3,$4,'PENDING',1,$5,$6,$7,$8,$9,$10) ON CONFLICT(order_id) DO NOTHING RETURNING id, order_id, restaurant_id, owner_user_id, status, version, restaurant_note, created_at, response_deadline, correlation_id, request_event_id, terms_fingerprint, reason, previous_status, prepared_loss
 `
 
 type ClaimTicketParams struct {
@@ -74,6 +74,9 @@ func (q *Queries) ClaimTicket(ctx context.Context, arg ClaimTicketParams) (Resta
 		&i.CorrelationID,
 		&i.RequestEventID,
 		&i.TermsFingerprint,
+		&i.Reason,
+		&i.PreviousStatus,
+		&i.PreparedLoss,
 	)
 	return i, err
 }
@@ -101,7 +104,7 @@ func (q *Queries) GetRestaurantOwner(ctx context.Context, id uuid.UUID) (uuid.UU
 }
 
 const getTicketByOrder = `-- name: GetTicketByOrder :one
-SELECT id, order_id, restaurant_id, owner_user_id, status, version, restaurant_note, created_at, response_deadline, correlation_id, request_event_id, terms_fingerprint FROM restaurant_orders WHERE order_id=$1
+SELECT id, order_id, restaurant_id, owner_user_id, status, version, restaurant_note, created_at, response_deadline, correlation_id, request_event_id, terms_fingerprint, reason, previous_status, prepared_loss FROM restaurant_orders WHERE order_id=$1
 `
 
 func (q *Queries) GetTicketByOrder(ctx context.Context, orderID uuid.UUID) (RestaurantOrder, error) {
@@ -120,6 +123,9 @@ func (q *Queries) GetTicketByOrder(ctx context.Context, orderID uuid.UUID) (Rest
 		&i.CorrelationID,
 		&i.RequestEventID,
 		&i.TermsFingerprint,
+		&i.Reason,
+		&i.PreviousStatus,
+		&i.PreparedLoss,
 	)
 	return i, err
 }

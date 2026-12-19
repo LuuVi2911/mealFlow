@@ -15,6 +15,7 @@ import (
 	authfixtures "github.com/LuuVi2911/mealFlow/contracts/auth/v1/fixtures"
 	quotes "github.com/LuuVi2911/mealFlow/contracts/quotes/v1"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/migrations"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/testutil"
@@ -45,7 +46,7 @@ func TestQuoteConsistency(t *testing.T) {
 	var clock atomic.Int64
 	open := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	clock.Store(open.Unix())
-	router, err := api.NewRouter(repository.New(database.Runtime), verifier, serviceToken, func() time.Time { return time.Unix(clock.Load(), 0).UTC() })
+	router, err := api.NewRouter(repository.New(database.Runtime), verifier, serviceToken, func() time.Time { return time.Unix(clock.Load(), 0).UTC() }, application.NewKitchen(repository.New(database.Runtime), nil))
 	if err != nil {
 		t.Fatal(err)
 	}

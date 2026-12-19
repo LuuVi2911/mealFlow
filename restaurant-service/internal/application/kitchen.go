@@ -45,7 +45,7 @@ func (k *Kitchen) Consume(ctx context.Context, record domain.BrokerRecord) error
 	if route.Topic != record.Topic || event.PartitionKey != string(record.Key) {
 		return k.store.WithTx(ctx, func(q *db.Queries) error { return diagnoseKitchen(ctx, q, record, "INVALID_ROUTE") })
 	}
-	if event.EventType != "order.restaurant-requested" || route.Consumer != "restaurant-service" {
+	if (event.EventType != "order.restaurant-requested" && event.EventType != "order.kitchen-cancellation-requested") || route.Consumer != "restaurant-service" {
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
@@ -63,6 +63,9 @@ func (k *Kitchen) Consume(ctx context.Context, record domain.BrokerRecord) error
 		}
 		if err != nil {
 			return err
+		}
+		if event.EventType == "order.kitchen-cancellation-requested" {
+			return k.cancel(ctx, q, record, event)
 		}
 		return k.intake(ctx, q, record, event)
 	})

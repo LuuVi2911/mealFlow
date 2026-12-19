@@ -57,6 +57,12 @@ func respondOwner(w http.ResponseWriter, r *http.Request, status int, value any,
 		writeError(w, r, http.StatusNotFound, "RESTAURANT_NOT_FOUND")
 	case errors.Is(err, domain.ErrFoodNotFound):
 		writeError(w, r, http.StatusNotFound, "FOOD_NOT_FOUND")
+	case errors.Is(err, domain.ErrTicketNotFound):
+		writeError(w, r, http.StatusNotFound, "TICKET_NOT_FOUND")
+	case errors.Is(err, domain.ErrKitchenConflict):
+		writeError(w, r, http.StatusConflict, "KITCHEN_CONFLICT")
+	case errors.Is(err, domain.ErrKitchenIdempotencyConflict):
+		writeError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
 	case errors.Is(err, domain.ErrCatalogConflict):
 		writeError(w, r, http.StatusConflict, "CATALOG_CONFLICT")
 	case errors.Is(err, domain.ErrInvalidFood):

@@ -100,7 +100,8 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	router, err := api.NewRouter(store, verifier, os.Getenv("RESTAURANT_ORDER_SERVICE_TOKEN"), nil)
+	kitchen := application.NewKitchen(store, nil)
+	router, err := api.NewRouter(store, verifier, os.Getenv("RESTAURANT_ORDER_SERVICE_TOKEN"), nil, kitchen)
 	if err != nil {
 		return err
 	}
@@ -131,15 +132,15 @@ func serve(ctx context.Context) error {
 		MaxHeaderBytes:    16 * 1024,
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan error, 2)
-	kitchen := application.NewKitchen(store, nil)
+	workerDone := make(chan error, 3)
+	go func() { workerDone <- kitchen.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() {
 		workerDone <- messaging.RunKitchen(workerCtx, strings.Split(brokerConfig, ","), []string{events.OrderTopic}, kitchen.Consume)
 	}()
 	go func() { workerDone <- messaging.NewPublisher(store, client).Run(workerCtx) }()
 	defer func() {
 		stopWorker()
-		for range 2 {
+		for range 3 {
 			if err := <-workerDone; err != nil {
 				slog.Error("restaurant worker stopped")
 			}
