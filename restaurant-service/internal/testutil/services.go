@@ -110,7 +110,7 @@ func StartGateway(t *testing.T, ctx context.Context, user UserFixture, restauran
 		"GATEWAY_USER_URL=" + user.URL,
 		"GATEWAY_RESTAURANT_URL=" + restaurantURL,
 		// Six register/login requests in the fixture should fit the authentication bucket.
-		`GATEWAY_TRAFFIC_CONFIG={"Auth":{"PerMinute":60,"Burst":10}}`,
+		`GATEWAY_TRAFFIC_CONFIG={"Auth":{"PerMinute":60,"Burst":10},"Commands":{"PerMinute":120,"Burst":50},"ProtectedIP":{"PerMinute":240,"Burst":100},"Other":{"PerMinute":120,"Burst":50}}`,
 	})
 	return "http://" + address
 }

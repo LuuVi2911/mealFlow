@@ -25,14 +25,15 @@ type Handler struct {
 	catalog        *application.Catalog
 	verifier       *auth.Verifier
 	quotes         *application.Quotes
+	kitchen        *application.Kitchen
 	orderTokenHash [sha256.Size]byte
 }
 
-func NewRouter(store *repository.Store, verifier *auth.Verifier, orderToken string, clock func() time.Time) (http.Handler, error) {
+func NewRouter(store *repository.Store, verifier *auth.Verifier, orderToken string, clock func() time.Time, kitchen *application.Kitchen) (http.Handler, error) {
 	if err := validateOrderToken(orderToken); err != nil {
 		return nil, err
 	}
-	h := &Handler{store: store, catalog: application.NewCatalog(store), verifier: verifier, quotes: application.NewQuotes(store, clock), orderTokenHash: sha256.Sum256([]byte(orderToken))}
+	h := &Handler{store: store, catalog: application.NewCatalog(store), kitchen: kitchen, verifier: verifier, quotes: application.NewQuotes(store, clock), orderTokenHash: sha256.Sum256([]byte(orderToken))}
 	router := chi.NewRouter()
 	router.Use(requestIdentity)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -45,6 +46,8 @@ func NewRouter(store *repository.Store, verifier *auth.Verifier, orderToken stri
 	router.Post("/owner/restaurants/{id}/foods", h.createFood)
 	router.Patch("/owner/restaurants/{id}/foods/{foodId}", h.updateFood)
 	router.Delete("/owner/restaurants/{id}/foods/{foodId}", h.archiveFood)
+	router.Get("/owner/restaurants/{id}/orders", h.ownerTickets)
+	router.Post("/owner/restaurants/{id}/orders/{orderId}/{action}", h.kitchenAction)
 	router.Post("/internal/restaurants/{id}/quote", h.restaurantQuote)
 	return router, nil
 }

@@ -32,6 +32,16 @@ type FoodItem struct {
 	CreateResponse    []byte
 }
 
+type KitchenCommandResult struct {
+	ActorID        uuid.UUID
+	IdempotencyKey string
+	TicketID       uuid.UUID
+	Fingerprint    []byte
+	ResponseStatus int32
+	ResponseBytes  []byte
+	CreatedAt      pgtype.Timestamptz
+}
+
 type KitchenDiagnostic struct {
 	Topic           string
 	Partition       int32
@@ -103,6 +113,9 @@ type RestaurantOrder struct {
 	CorrelationID    string
 	RequestEventID   string
 	TermsFingerprint []byte
+	Reason           string
+	PreviousStatus   pgtype.Text
+	PreparedLoss     bool
 }
 
 type RestaurantOrderItem struct {
