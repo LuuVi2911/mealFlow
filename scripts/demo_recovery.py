@@ -105,7 +105,7 @@ def execute_tests(module, names, directory, extra_env=None):
     command = ["go", "test", "-json", "-p", "1", "-count=1", "-timeout", "20m"]
     # These modules also contain E02 evidence-log changes, so verify their
     # complete test suites while collecting the specific owning checks.
-    if module not in ("api-gateway", "order", "delivery"):
+    if module not in ("api-gateway", "order", "delivery", "user", "restaurant"):
         command.extend(["-run", pattern])
     command.append("./...")
     print(f"E02 running {module}: {', '.join(sorted(names))}", file=sys.stderr)

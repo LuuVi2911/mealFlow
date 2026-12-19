@@ -139,7 +139,24 @@ func TestOutboxRecovery(t *testing.T) {
 	}
 	workersDone.Wait()
 	db.AssertCount(t, ctx, "SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL", 1)
-	db.AssertCount(t, ctx, "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted", 0)
+	// Connection.Close sends Terminate; PostgreSQL releases the session lock
+	// when its backend processes the disconnect. Observe that release directly.
+	cleanupCtx, cleanupCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cleanupCancel()
+	for {
+		var count int
+		if err := db.Admin.QueryRow(cleanupCtx, "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted").Scan(&count); err != nil {
+			t.Fatalf("observe publisher lock release: %v", err)
+		}
+		if count == 0 {
+			break
+		}
+		select {
+		case <-cleanupCtx.Done():
+			t.Fatal("publisher advisory lock was not released")
+		case <-deadline.C:
+		}
+	}
 
 	consumer, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(brokers, ",")...), kgo.ConsumeTopics(events.UserTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	if err != nil {
