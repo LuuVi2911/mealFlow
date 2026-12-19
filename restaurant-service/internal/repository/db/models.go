@@ -32,6 +32,20 @@ type FoodItem struct {
 	CreateResponse    []byte
 }
 
+type KitchenDiagnostic struct {
+	Topic           string
+	Partition       int32
+	OffsetNo        int64
+	EventID         pgtype.Text
+	OrderID         pgtype.Text
+	Reason          string
+	EventKey        []byte
+	EventBytes      []byte
+	EventHeaders    []byte
+	BrokerTimestamp pgtype.Timestamptz
+	RecordedAt      pgtype.Timestamptz
+}
+
 type Menu struct {
 	ID           uuid.UUID
 	RestaurantID uuid.UUID
@@ -51,6 +65,12 @@ type OutboxEvent struct {
 	PublishedAt      pgtype.Timestamptz
 }
 
+type ProcessedEvent struct {
+	EventID     string
+	Fingerprint []byte
+	ProcessedAt pgtype.Timestamptz
+}
+
 type Restaurant struct {
 	ID          uuid.UUID
 	OwnerUserID uuid.UUID
@@ -68,4 +88,29 @@ type RestaurantOpeningHour struct {
 	Weekday      int16
 	OpensAt      pgtype.Time
 	ClosesAt     pgtype.Time
+}
+
+type RestaurantOrder struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	RestaurantID     uuid.UUID
+	OwnerUserID      uuid.UUID
+	Status           string
+	Version          int64
+	RestaurantNote   string
+	CreatedAt        pgtype.Timestamptz
+	ResponseDeadline pgtype.Timestamptz
+	CorrelationID    string
+	RequestEventID   string
+	TermsFingerprint []byte
+}
+
+type RestaurantOrderItem struct {
+	TicketID uuid.UUID
+	LineNo   int32
+	FoodID   uuid.UUID
+	Name     string
+	Quantity int32
+	Options  []byte
+	Note     string
 }

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/migrations"
@@ -129,12 +131,18 @@ func serve(ctx context.Context) error {
 		MaxHeaderBytes:    16 * 1024,
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan error, 1)
+	workerDone := make(chan error, 2)
+	kitchen := application.NewKitchen(store, nil)
+	go func() {
+		workerDone <- messaging.RunKitchen(workerCtx, strings.Split(brokerConfig, ","), []string{events.OrderTopic}, kitchen.Consume)
+	}()
 	go func() { workerDone <- messaging.NewPublisher(store, client).Run(workerCtx) }()
 	defer func() {
 		stopWorker()
-		if err := <-workerDone; err != nil {
-			slog.Error("restaurant outbox publisher stopped")
+		for range 2 {
+			if err := <-workerDone; err != nil {
+				slog.Error("restaurant worker stopped")
+			}
 		}
 	}()
 	done := make(chan error, 1)

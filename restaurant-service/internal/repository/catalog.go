@@ -26,7 +26,7 @@ func New(pool *pgxpool.Pool) *Store {
 
 func (s *Store) Ready(ctx context.Context) error {
 	// Verify the schema and runtime role, rather than only the TCP connection.
-	_, err := s.pool.Exec(ctx, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events WHERE false`)
+	_, err := s.pool.Exec(ctx, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events, restaurant_orders, restaurant_order_items, processed_events, kitchen_diagnostics WHERE false`)
 	if err != nil {
 		return fmt.Errorf("check restaurant catalog readiness: %w", err)
 	}
