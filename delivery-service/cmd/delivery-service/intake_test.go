@@ -258,4 +258,13 @@ func TestDeliveryIntake(t *testing.T) {
 		t.Fatal("seed replay reset driver state")
 	}
 	t.Log("seeded driver identities/zones, signed own availability and stable FIFO timestamp, rejected forged identity, one waiting delivery and absolute deadline across replays, no food-ready dispatch")
+	// D02 wires the matching loop into the same service. Once the eligible
+	// driver becomes available, verify the worker reserves and publishes.
+	availability(tokenA, `{"status":"AVAILABLE"}`, 200)
+	waitFor("published offer from live matcher", func(ctx context.Context) (bool, error) {
+		var count int
+		err := database.Runtime.QueryRow(ctx, `SELECT count(*) FROM delivery_offers o JOIN driver_availability a ON a.current_offer_id=o.id JOIN deliveries d ON d.id=o.delivery_id JOIN outbox_events e ON e.aggregate_id=o.id WHERE o.driver_id=$1 AND o.status='PENDING' AND a.status='OFFERED' AND d.status='WAITING_FOR_DRIVER' AND e.published_at IS NOT NULL`, driverA).Scan(&count)
+		return count == 1, err
+	})
+	t.Log("running Delivery service automatically reserved eligible driver and published offer through outbox")
 }

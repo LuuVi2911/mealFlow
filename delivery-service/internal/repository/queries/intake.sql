@@ -22,8 +22,8 @@ INSERT INTO processed_events(event_id,fingerprint) VALUES($1,$2) ON CONFLICT(eve
 SELECT * FROM processed_events WHERE event_id=$1;
 
 -- name: ClaimDelivery :one
-INSERT INTO deliveries(id,order_id,delivery_ref,pickup_id,pickup_zone,destination_zone,route_version,status,version,created_at,dispatch_deadline,correlation_id,request_event_id,terms_fingerprint)
-VALUES($1,$2,$3,$4,$5,$6,$7,'WAITING_FOR_DRIVER',1,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING *;
+INSERT INTO deliveries(id,order_id,delivery_ref,pickup_id,pickup_zone,destination_zone,route_version,status,version,created_at,dispatch_deadline,correlation_id,request_event_id,terms_fingerprint,next_match_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,'WAITING_FOR_DRIVER',1,$8,$9,$10,$11,$12,$8) ON CONFLICT DO NOTHING RETURNING *;
 
 -- name: FindDeliveryIdentities :many
 SELECT * FROM deliveries WHERE order_id=sqlc.arg(order_id) OR delivery_ref=sqlc.arg(delivery_ref) ORDER BY id;
