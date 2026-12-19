@@ -43,6 +43,9 @@ type IndexingJob struct {
 	Attempts        int32
 	NextAttemptAt   pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
+	LeaseToken      pgtype.UUID
+	LeaseUntil      pgtype.Timestamptz
+	CompletedAt     pgtype.Timestamptz
 }
 
 type ProcessedEvent struct {

@@ -4,6 +4,8 @@ go 1.27.5
 
 require (
 	github.com/LuuVi2911/mealFlow/contracts v0.0.0
+	github.com/elastic/elastic-transport-go/v8 v8.7.0
+	github.com/elastic/go-elasticsearch/v8 v8.19.0
 	github.com/golang-migrate/migrate/v4 v4.19.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.6

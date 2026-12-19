@@ -19,7 +19,7 @@ func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error
 }
 
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, "SELECT 1 FROM projection_clock,restaurant_projections,food_projections,indexing_jobs,indexing_failures,reindex_runs,processed_events,search_diagnostics WHERE false")
+	_, err := s.pool.Exec(ctx, "SELECT indexing_jobs.lease_token,indexing_jobs.lease_until,indexing_jobs.completed_at FROM projection_clock,restaurant_projections,food_projections,indexing_jobs,indexing_failures,reindex_runs,processed_events,search_diagnostics WHERE false")
 	return err
 }
 
