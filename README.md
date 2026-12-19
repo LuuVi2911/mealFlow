@@ -75,3 +75,29 @@ Launch User from its module with `USER_JWT_PRIVATE_KEY_FILE` pointing to the gen
 | Gateway | `go run ./cmd/api-gateway` | `127.0.0.1:8080` |
 
 `USER_KAFKA_BROKERS` defaults to `127.0.0.1:9092`. Registration commits an outbox event locally even during broker downtime. The elected publisher retries pending records after Kafka recovers. Gateway forwards public registration and login requests to User; protected routes require a valid access token and an allowed role. Downstream business services will be implemented in later steps.
+
+## Service images
+
+From the repository root, build all eight runnable images with
+`./scripts/build-images.sh`. Set `MEALFLOW_IMAGE_TAG` to a revision tag (the default
+is `dev`), or pass individual service names to build a subset. Images use
+`mealflow/<service>:<tag>`. The Go toolchain matches the module version and the
+build includes the local contracts module. Runtime images contain only the
+static service executable and CA bundle, run as UID/GID 65532, and include
+embedded timezone data.
+
+Each stateful image starts its server by default or with `serve`. Run its
+`migrate` command once using the service's migration database URL before
+starting replicas. Gateway requires no database or migration. Inject only the
+owning service's runtime environment variables, and mount JWT key files
+read-only. Gateway receives the public key alone. Set `<SERVICE>_HTTP_ADDR`
+(or `GATEWAY_HTTP_ADDR`) to `0.0.0.0:<port>` for container networking.
+Orchestrators should probe `/healthz` and `/readyz` and allow 30 seconds for
+SIGTERM shutdown. Use the existing service-specific configuration and seed
+commands described above.
+
+Run `./scripts/verify-images.sh` to build and inspect the eight images, start
+Gateway and User with an isolated PostgreSQL and Kafka project, verify probes,
+register a synthetic account through Gateway, and confirm graceful shutdown
+and durable account persistence. The script cleans up its own disposable
+resources and never uses your local `.env` or signing keys.
