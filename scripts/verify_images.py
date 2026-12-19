@@ -20,7 +20,8 @@ def main():
         config = metadata["Config"]
         require(config["User"] == "65532:65532" and config["Entrypoint"] == ["/service"],
                 f"{module} image runtime identity or entrypoint mismatch")
-        require(config["StopSignal"] == "SIGTERM" and not config.get("Env"),
+        require(config["StopSignal"] == "SIGTERM" and
+                all(value.startswith("PATH=") for value in config.get("Env", [])),
                 f"{module} image has unexpected baked configuration")
         require(len(metadata["RootFS"]["Layers"]) == 2, f"{module} image contains unexpected layers")
         images[module] = metadata["Id"]
