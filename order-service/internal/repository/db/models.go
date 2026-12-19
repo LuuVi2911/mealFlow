@@ -82,6 +82,12 @@ type EventArchive struct {
 	CausationIDHash   []byte
 }
 
+type KitchenStallAlert struct {
+	OrderID       uuid.UUID
+	KitchenStatus string
+	AlertedAt     pgtype.Timestamptz
+}
+
 type Order struct {
 	ID                         uuid.UUID
 	CustomerID                 uuid.UUID
@@ -101,6 +107,17 @@ type Order struct {
 	DeliveryStatus             pgtype.Text
 	KitchenCancellationPending bool
 	ReviewRequired             bool
+}
+
+type OrderDeliveryOfferLink struct {
+	EventID         string
+	OrderID         uuid.UUID
+	OfferID         uuid.UUID
+	DriverID        uuid.UUID
+	RequestEventID  uuid.UUID
+	PickupZone      string
+	DestinationZone string
+	ExpiresAt       pgtype.Timestamptz
 }
 
 type OrderHistory struct {
@@ -150,6 +167,16 @@ type OrderQuote struct {
 	TermsFingerprint []byte
 }
 
+type OrderReview struct {
+	OrderID      uuid.UUID
+	DeliveryID   uuid.UUID
+	AssignmentID uuid.UUID
+	Stage        string
+	Reason       string
+	EventID      string
+	RecordedAt   pgtype.Timestamptz
+}
+
 type OrderSnapshot struct {
 	OrderID              uuid.UUID
 	QuoteID              uuid.UUID
@@ -173,6 +200,17 @@ type OrderSnapshot struct {
 	TotalMinor           int64
 	TermsFingerprint     []byte
 	AcceptedAt           pgtype.Timestamptz
+}
+
+type OrderWorkflowFact struct {
+	OrderID       uuid.UUID
+	SourceKind    string
+	SourceVersion int64
+	AggregateID   uuid.UUID
+	EventType     string
+	EventID       string
+	Fingerprint   []byte
+	DriverID      pgtype.UUID
 }
 
 type OutboxEvent struct {

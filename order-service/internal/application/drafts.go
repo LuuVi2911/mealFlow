@@ -297,6 +297,12 @@ func expireLocked(ctx context.Context, q *db.Queries, row db.Order, at time.Time
 	return appendDraftEvents(ctx, q, applied.State, at, requestID, "DRAFT_EXPIRED", applied.Events)
 }
 
+// PickupAuthorizationEventID gives the one authorization for the current
+// assignment a stable event identity for durable replay and causal validation.
+func PickupAuthorizationEventID(orderID, assignmentID uuid.UUID) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("mealflow:pickup-authorized:"+orderID.String()+":"+assignmentID.String()))
+}
+
 // AppendOutbox persists a validated envelope within the caller's transaction.
 func AppendOutbox(ctx context.Context, q *db.Queries, state domain.State, at time.Time, causation string, ordinal int32, kind domain.EventType, payload any) error {
 	body, err := json.Marshal(payload)
@@ -304,6 +310,9 @@ func AppendOutbox(ctx context.Context, q *db.Queries, state domain.State, at tim
 		return err
 	}
 	id := uuid.New()
+	if kind == domain.PickupAuthorized {
+		id = PickupAuthorizationEventID(state.ID, state.AssignmentID)
+	}
 	envelope := events.Envelope{EventID: id.String(), EventType: string(kind), EventVersion: 1, OccurredAt: at.UTC(), Producer: "order-service", AggregateID: state.ID.String(), AggregateVersion: state.Version, OrderID: state.ID.String(), PartitionKey: state.ID.String(), CorrelationID: state.CorrelationID, CausationID: causation, Payload: body}
 	raw, err := json.Marshal(envelope)
 	if err != nil {

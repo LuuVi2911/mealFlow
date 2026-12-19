@@ -119,14 +119,22 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	stallTarget := application.DefaultKitchenStallTarget
+	if raw := os.Getenv("ORDER_KITCHEN_STALL_TARGET"); raw != "" {
+		stallTarget, err = time.ParseDuration(raw)
+		if err != nil || stallTarget <= 0 {
+			return errors.New("invalid ORDER_KITCHEN_STALL_TARGET")
+		}
+	}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 6)
+	workersDone := make(chan error, 7)
 	go func() { workersDone <- reconciler.Run(workerCtx, 250*time.Millisecond) }()
 	go func() {
-		workersDone <- messaging.RunWorkflow(workerCtx, strings.Split(brokers, ","), []string{events.PaymentTopic}, inbox.Consume)
+		workersDone <- messaging.RunWorkflow(workerCtx, strings.Split(brokers, ","), []string{events.PaymentTopic, events.RestaurantTopic, events.DeliveryTopic}, inbox.Consume)
 	}()
 	go func() { workersDone <- inbox.RunReplay(workerCtx, 250*time.Millisecond) }()
 	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
+	go func() { workersDone <- workflow.RunKitchenAlerts(workerCtx, store, stallTarget) }()
 	go func() { workersDone <- messaging.NewPublisher(store, kafka).Run(workerCtx) }()
 	archive := application.NewArchive(repository.New(archivePool))
 	go func() {
@@ -134,7 +142,7 @@ func serve(ctx context.Context) error {
 	}()
 	defer func() {
 		stopWorkers()
-		for range 6 {
+		for range 7 {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}

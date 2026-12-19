@@ -38,7 +38,7 @@ func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) e
 
 // Ready checks the migrated schema with the runtime database identity.
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events, workflow_diagnostics, payment_reconciliations WHERE false")
+	_, err := s.pool.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events, workflow_diagnostics, payment_reconciliations, order_workflow_facts, order_delivery_offer_links, order_reviews, kitchen_stall_alerts WHERE false")
 	return err
 }
 
