@@ -139,6 +139,8 @@ func TestDispatchContention(t *testing.T) {
 	if driver != a || offered != 1 || idle != 1 || offers != 1 || waiting != 2 || outbox != 1 || !reserved.Equal(now) || !expiry.Equal(created.Add(5*time.Minute)) || round != 1 {
 		t.Fatalf("contention effects driver=%s offered=%d idle=%d offers=%d waiting=%d outbox=%d expiry=%s round=%d", driver, offered, idle, offers, waiting, outbox, expiry, round)
 	}
+	t.Logf("dispatch delivery=%s driver=%s offer=%s round=%d pending_offers=%d idle_drivers=%d waiting_deliveries=%d outbox=%d",
+		delivery, driver, offer, round, offered, idle, waiting, outbox)
 	verifyOfferPublished(t, ctx, database, offer, a, expiry)
 	t.Log("locked driver deferred without failure; two independent delivery locks competed for A, one pending offer and outbox, B idle, both deliveries waiting, deadline capped")
 }

@@ -301,12 +301,15 @@ func checkTerminal(t *testing.T, ctx context.Context, database *testutil.Databas
 	var status, availability string
 	var released bool
 	var live, reviews, history int
-	if err := database.Runtime.QueryRow(ctx, `SELECT d.status,a.status,s.released_at IS NOT NULL,(SELECT count(*) FROM pickup_permissions WHERE assignment_id=s.id AND revoked_at IS NULL),(SELECT count(*) FROM review_entries WHERE delivery_id=d.id),(SELECT count(*) FROM delivery_status_history WHERE delivery_id=d.id AND status=$4) FROM deliveries d JOIN assignments s ON s.delivery_id=d.id JOIN driver_availability a ON a.driver_id=s.driver_id WHERE d.id=$1 AND s.id=$2 AND a.driver_id=$3`, delivery, assignment, driver, want).Scan(&status, &availability, &released, &live, &reviews, &history); err != nil {
+	var version int64
+	if err := database.Runtime.QueryRow(ctx, `SELECT d.status,d.version,a.status,s.released_at IS NOT NULL,(SELECT count(*) FROM pickup_permissions WHERE assignment_id=s.id AND revoked_at IS NULL),(SELECT count(*) FROM review_entries WHERE delivery_id=d.id),(SELECT count(*) FROM delivery_status_history WHERE delivery_id=d.id AND status=$4) FROM deliveries d JOIN assignments s ON s.delivery_id=d.id JOIN driver_availability a ON a.driver_id=s.driver_id WHERE d.id=$1 AND s.id=$2 AND a.driver_id=$3`, delivery, assignment, driver, want).Scan(&status, &version, &availability, &released, &live, &reviews, &history); err != nil {
 		t.Fatal(err)
 	}
 	if status != want || availability != "AVAILABLE" || !released || live != 0 || reviews != wantReviews || history != 1 {
 		t.Fatalf("terminal state %s %s released=%t live=%d reviews=%d history=%d", status, availability, released, live, reviews, history)
 	}
+	t.Logf("terminal delivery=%s driver=%s assignment=%s status=%s version=%d availability=%s released=%t live_grants=%d reviews=%d",
+		delivery, driver, assignment, status, version, availability, released, live, reviews)
 }
 
 func verifyFulfilmentEvents(t *testing.T, ctx context.Context, database *testutil.Database, brokers []string, delivered, pre, post uuid.UUID) {

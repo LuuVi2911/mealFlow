@@ -158,4 +158,7 @@ func TestGatewayTimeout(t *testing.T) {
 	if !strings.Contains(logs.String(), "UPSTREAM_TIMEOUT") || !strings.Contains(logs.String(), "UPSTREAM_ERROR") {
 		t.Fatal("missing safe failure classes")
 	}
+	t.Logf("actor=%s timeout=504 reset=502 checkout_calls=%d reset_calls=%d read_calls=%d",
+		tokens.Subject, checkoutCalls.Load(), resetCalls.Load(), getCalls.Load())
+	t.Logf("safe upstream diagnostic observations: %s", logs.String())
 }

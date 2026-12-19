@@ -169,6 +169,7 @@ func TestArchiveRecovery(t *testing.T) {
 		if !bytes.Equal(entry.Record.Key, record.Key) || !bytes.Equal(entry.Record.Value, record.Value) || !reflect.DeepEqual(entry.Record.Headers, headers) || !entry.Record.Timestamp.Equal(record.Timestamp) {
 			t.Fatalf("archive changed record %s/%d/%d", record.Topic, record.Partition, record.Offset)
 		}
+		t.Logf("archive topic=%s partition=%d offset=%d event=%s", record.Topic, record.Partition, record.Offset, entry.EventID)
 	}
 	var observations, logical, history, outbox int
 	var status string

@@ -274,5 +274,7 @@ func TestDeferredEvent(t *testing.T) {
 	}
 	assertCount("SELECT count(*) FROM pending_events", 0)
 	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE order_id=$1 AND reason='REPLAY_EXHAUSTED' AND event_bytes=$2", 1, missingOrder.String(), never)
+	t.Logf("consumer order=%s recovered_version=3 malformed_topic=%s partition=%d offset=%d exhausted_order=%s",
+		second.ID, bad.Topic, bad.Partition, bad.Offset, missingOrder)
 	t.Log("early duplicate deferred once, prerequisite applied once, failed receipt/effect rolled back and contiguous broker restart retried both offsets; malformed and exhausted inputs retained")
 }

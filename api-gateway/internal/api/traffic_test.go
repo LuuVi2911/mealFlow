@@ -222,6 +222,8 @@ func TestGatewayTrafficControls(t *testing.T) {
 		t.Fatal("draining gateway remains ready")
 	}
 	independent.Body.Close()
+	t.Logf("actor=%s checkout_http=200,200,429 independent=200 checkout_upstream_calls=%d order_upstream_calls=%d stream_upstream_calls=%d",
+		tokens.Subject, checkoutCalls.Load(), orderCalls.Load(), streamCalls.Load())
 }
 
 func TestGatewayIndependentConcurrencyCaps(t *testing.T) {

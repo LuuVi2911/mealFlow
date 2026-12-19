@@ -308,7 +308,8 @@ func assertDecision(t *testing.T, ctx context.Context, database *testutil.Databa
 	t.Helper()
 	var status, availability string
 	var assignments, pending, eventsCount int
-	if err := database.Runtime.QueryRow(ctx, `SELECT d.status,a.status,(SELECT count(*) FROM assignments WHERE delivery_id=d.id),(SELECT count(*) FROM delivery_offers WHERE delivery_id=d.id AND status='PENDING'),(SELECT count(*) FROM outbox_events WHERE aggregate_kind='delivery' AND aggregate_id=d.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'=$3) FROM deliveries d CROSS JOIN driver_availability a WHERE d.id=$1 AND a.driver_id=$2 AND a.current_offer_id IS NULL`, delivery, driver, eventType).Scan(&status, &availability, &assignments, &pending, &eventsCount); err != nil {
+	var version int64
+	if err := database.Runtime.QueryRow(ctx, `SELECT d.status,d.version,a.status,(SELECT count(*) FROM assignments WHERE delivery_id=d.id),(SELECT count(*) FROM delivery_offers WHERE delivery_id=d.id AND status='PENDING'),(SELECT count(*) FROM outbox_events WHERE aggregate_kind='delivery' AND aggregate_id=d.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'=$3) FROM deliveries d CROSS JOIN driver_availability a WHERE d.id=$1 AND a.driver_id=$2 AND a.current_offer_id IS NULL`, delivery, driver, eventType).Scan(&status, &version, &availability, &assignments, &pending, &eventsCount); err != nil {
 		t.Fatal(err)
 	}
 	wantEvents := 0
@@ -318,6 +319,8 @@ func assertDecision(t *testing.T, ctx context.Context, database *testutil.Databa
 	if status != wantDelivery || availability != wantDriver || assignments != wantAssignments || pending != 0 || eventsCount != wantEvents {
 		t.Fatalf("state %s %s assignments=%d pending=%d events=%d", status, availability, assignments, pending, eventsCount)
 	}
+	t.Logf("consent delivery=%s driver=%s status=%s version=%d availability=%s assignments=%d pending_offers=%d events=%d",
+		delivery, driver, status, version, availability, assignments, pending, eventsCount)
 }
 
 func verifyConsentEvents(t *testing.T, ctx context.Context, database *testutil.Database, assignedDelivery, offer, driver, failedDelivery uuid.UUID) {
