@@ -321,6 +321,8 @@ func TestCancelAuthorizationRace(t *testing.T) {
 		if status != check.status || version != check.version || handoffs != check.handoffs || cancels != check.cancels || expirations != check.expirations {
 			t.Fatalf("state %s v%d handoffs %d cancels %d expirations %d", status, version, handoffs, cancels, expirations)
 		}
+		t.Logf("cancellation actor=%s order=%s status=%s version=%d kitchen_handoffs=%d cancels=%d expiry_facts=%d",
+			tokens.Subject, check.id, status, version, handoffs, cancels, expirations)
 	}
 	var raw []byte
 	if err := database.Runtime.QueryRow(ctx, `SELECT event_bytes FROM outbox_events WHERE aggregate_id=$1 AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.restaurant-requested'`, approvalWins.OrderID).Scan(&raw); err != nil {

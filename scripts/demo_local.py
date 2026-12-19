@@ -197,8 +197,44 @@ class LocalStack:
         for module in MODULES:
             wait_for(f"{module} readiness", lambda module=module: self.ready(module), timeout=60)
 
+    def start_broker_only(self):
+        run([*self.compose, "config", "--quiet"], env=self.compose_env)
+        self.compose_started = True
+        run([*self.compose, "up", "-d", "--wait", "--wait-timeout", "180", "kafka"],
+            env=self.compose_env, timeout=240)
+        run([ROOT / "scripts/bootstrap-user-topic.sh"], env=self.compose_env)
+
+    def set_broker_paused(self, paused):
+        action = "pause" if paused else "unpause"
+        run([*self.compose, action, "kafka"], env=self.compose_env, timeout=30)
+
+    def stop_process(self, module, crash=False):
+        process = self.processes[module]
+        require_running = process.poll() is None
+        if not require_running:
+            raise DemoError(f"{module} already stopped")
+        if crash:
+            process.kill()
+        else:
+            process.terminate()
+        try:
+            code = process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise DemoError(f"{module} failed graceful shutdown")
+        del self.processes[module]
+        self.logs.pop(module).close()
+        if not crash and code != 0:
+            raise DemoError(f"{module} exited with {code}")
+
+    def restart(self, name):
+        module = f"{name}-service"
+        self.start_process(module, self.runtime(name))
+        wait_for(f"{module} restart", lambda: self.ready(module), timeout=60)
+
     def start_process(self, module, env, command=None):
-        log = (self.directory / f"{module}.log").open("w+")
+        log = (self.directory / f"{module}.log").open("a+")
         self.logs[module] = log
         args = ["serve"] if command is None else command
         self.processes[module] = subprocess.Popen(

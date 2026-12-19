@@ -167,7 +167,7 @@ def search_food(stack, food_id, expected_popularity):
     path = "/search?" + urllib.parse.urlencode({"q": name, "restaurantId": RESTAURANT})
 
     def ready():
-        status, page = request(stack.base, "GET", path, expected=(200, 503))
+        status, page = request(stack.base, "GET", path, expected=(200, 502, 503, 504))
         if status != 200:
             return None
         for item in page["items"]:
@@ -175,7 +175,7 @@ def search_food(stack, food_id, expected_popularity):
                 return item
         return None
 
-    return wait_for(f"Search {name} popularity {expected_popularity}", ready)
+    return wait_for(f"Search {name} popularity {expected_popularity}", ready, timeout=120)
 
 
 def publish_catalog(stack, owner):
@@ -270,7 +270,8 @@ def verify_archive(stack, order_id, correlation, final_version):
     return wait_for("archive convergence", verify)
 
 
-def delivery_timeline(stack, tokens, ids, stream, food_first, popularity):
+def delivery_timeline(stack, tokens, ids, stream, food_first, popularity,
+                      before_driver_actions=None, after_driver_actions=None):
     customer, owner, driver_a, driver_b = (tokens[name] for name in ("customer", "owner", "driver_a", "driver_b"))
     base = stack.base
     correlation = str(uuid.uuid4())
@@ -360,12 +361,16 @@ def delivery_timeline(stack, tokens, ids, stream, food_first, popularity):
 
     view = wait_for("assignment pickup grant", granted)
     require(view["orderId"] == order_id, "assignment refers to wrong order")
+    if before_driver_actions:
+        before_driver_actions(order_id, assignment_id, delivery_id)
     for action, expected_state in (("pickup", "PICKED_UP"), ("start", "DELIVERING"), ("complete", "DELIVERED")):
         _, result = request(base, "POST", f"/driver/deliveries/{delivery_id}/{action}", token=driver_b,
                             key=str(uuid.uuid4()))
         require(result["status"] == expected_state, f"driver {action} failed")
         wait_state("Order " + expected_state, lambda row, status=expected_state: row["status"] == status)
     final = state()
+    if after_driver_actions:
+        after_driver_actions(order_id)
     _, response = request(base, "GET", order_path + "/history", token=customer)
     history = response["history"]
     ready_version = next(row["version"] for row in history if row.get("kitchenStatus") == "READY")

@@ -261,6 +261,8 @@ func TestDraftExpiry(t *testing.T) {
 		if len(history.History) != int(version) {
 			t.Fatalf("history count %d want %d", len(history.History), version)
 		}
+		t.Logf("expiry actor=%s order=%s status=%s version=%d grants=%d payments=%d expiry_facts=%d",
+			tokens.Subject, draft.OrderID, status, version, grants, payments, expiryFacts)
 	}
 	rows, err := database.Runtime.Query(ctx, "SELECT event_bytes FROM outbox_events")
 	if err != nil {
@@ -365,6 +367,10 @@ func verifyDraftPublication(t *testing.T, store *repository.Store, pool *pgxpool
 			}
 			if !bytes.Equal(raw, record.Value) || string(record.Key) != event.OrderID {
 				t.Error("published bytes or order partition key changed")
+			}
+			if !seen[event.EventID] {
+				t.Logf("broker event=%s kind=%s order=%s version=%d topic=%s partition=%d offset=%d",
+					event.EventID, event.EventType, event.OrderID, event.AggregateVersion, record.Topic, record.Partition, record.Offset)
 			}
 			seen[event.EventID] = true
 		})

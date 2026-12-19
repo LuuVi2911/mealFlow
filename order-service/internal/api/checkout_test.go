@@ -332,7 +332,8 @@ func TestCheckoutIdempotency(t *testing.T) {
 	for _, q := range []domain.QuoteView{first, same, different, exact, late, waiting, changed, stale, workerRace} {
 		var status string
 		var snapshots, results, payments, expiryFacts int
-		if err := database.Runtime.QueryRow(ctx, `SELECT status,(SELECT count(*) FROM order_snapshots WHERE order_id=o.id),(SELECT count(*) FROM command_results WHERE order_id=o.id),(SELECT count(*) FROM outbox_events WHERE aggregate_id=o.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.payment-requested'),(SELECT count(*) FROM outbox_events WHERE aggregate_id=o.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.draft-expired') FROM orders o WHERE id=$1`, q.OrderID).Scan(&status, &snapshots, &results, &payments, &expiryFacts); err != nil {
+		var version int64
+		if err := database.Runtime.QueryRow(ctx, `SELECT status,version,(SELECT count(*) FROM order_snapshots WHERE order_id=o.id),(SELECT count(*) FROM command_results WHERE order_id=o.id),(SELECT count(*) FROM outbox_events WHERE aggregate_id=o.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.payment-requested'),(SELECT count(*) FROM outbox_events WHERE aggregate_id=o.id AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.draft-expired') FROM orders o WHERE id=$1`, q.OrderID).Scan(&status, &version, &snapshots, &results, &payments, &expiryFacts); err != nil {
 			t.Fatal(err)
 		}
 		switch q.OrderID {
@@ -349,6 +350,8 @@ func TestCheckoutIdempotency(t *testing.T) {
 				t.Fatal("invalid checkout started payment")
 			}
 		}
+		t.Logf("checkout actor=%s order=%s status=%s version=%d snapshots=%d command_results=%d payments=%d expiry_facts=%d",
+			tokens.Subject, q.OrderID, status, version, snapshots, results, payments, expiryFacts)
 	}
 	rows, err := database.Runtime.Query(ctx, "SELECT event_id,event_bytes FROM outbox_events")
 	if err != nil {
