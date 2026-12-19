@@ -101,3 +101,32 @@ Gateway and User with an isolated PostgreSQL and Kafka project, verify probes,
 register a synthetic account through Gateway, and confirm graceful shutdown
 and durable account persistence. The script cleans up its own disposable
 resources and never uses your local `.env` or signing keys.
+
+## Kubernetes development with Tilt
+
+Install Docker, kubectl, kind, Tilt, Python 3 and OpenSSL 3. Start a dedicated
+local kind cluster with `kind create cluster --name mealflow --image kindest/node:v1.35.0`.
+Select its `kind-mealflow` context and run `tilt up` from the repository root.
+Tilt initializes synthetic Kubernetes Secrets in the `mealflow` namespace if
+missing, builds all eight images and starts the database-backed services after
+their schema migration Jobs succeed. The PostgreSQL, Kafka and Elasticsearch
+StatefulSets use persistent volume claims. Runtime containers receive their own
+configuration and Secret references. A failed migration leaves its dependent
+service in init until the clean expected schema version is present.
+
+The only ingress is Gateway via Traefik, with two ready Gateway replicas. Tilt
+forwards TLS on `https://localhost:8443`. The TLS certificate is local and
+synthetic. For a trusted local curl request, export only the public certificate:
+
+```bash
+kubectl -n mealflow get secret ingress-tls -o 'jsonpath={.data.tls\.crt}' | base64 -d > /tmp/mealflow-ingress.crt
+curl --cacert /tmp/mealflow-ingress.crt https://localhost:8443/readyz
+```
+
+Kubernetes manifests are rendered with `python3 -B k8s/render.py`; the renderer
+uses the current migration versions and checked-in Delivery route fixture.
+For a kind cluster with a non-default pod CIDR, set `MEALFLOW_TRUSTED_PROXIES`
+to that CIDR before starting Tilt. `./scripts/verify-manifests.sh` creates a
+separate disposable kind cluster, validates the manifests and actual Tilt
+workflow, verifies TLS ingress and tests a failed migration in an isolated
+namespace. It removes only the generated verification cluster on exit.
