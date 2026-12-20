@@ -3,7 +3,6 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
-import os
 from pathlib import Path
 import re
 import ssl
@@ -69,8 +68,11 @@ class ClusterStack:
         require(len(self.images) == 9, "expected nine ready application pods")
         cert = self.directory / "ingress.crt"
         cert.write_bytes(base64.b64decode(self.kube("get", "secret", "ingress-tls", "-o", "jsonpath={.data.tls\\.crt}", capture=True)))
-        os.environ["SSL_CERT_FILE"] = str(cert)
         self.tls = ssl.create_default_context(cafile=str(cert))
+        # The shared demo sends HTTP requests and opens SSE with urllib. Supply
+        # the cluster CA explicitly on platforms that ignore SSL_CERT_FILE.
+        urllib.request.install_opener(urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=self.tls)))
         ingress = self.get("service", "mealflow-ingress")["spec"]
         front = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "local-ingress"},
                  "spec": {"type": "NodePort", "selector": ingress["selector"], "ports": [{
