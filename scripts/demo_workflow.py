@@ -38,8 +38,10 @@ def wait_for(label, check, timeout=60):
         time.sleep(0.2)
 
 
-def request(base, method, path, *, token=None, body=None, key=None, correlation=None, expected=(200,)):
+def request(base, method, path, *, token=None, body=None, key=None, correlation=None, expected=(200,), request_id=None):
     headers = {"Accept": "application/json"}
+    if request_id:
+        headers["X-Request-ID"] = request_id
     if token:
         headers["Authorization"] = "Bearer " + token
     if key:
@@ -56,10 +58,14 @@ def request(base, method, path, *, token=None, body=None, key=None, correlation=
     except urllib.error.HTTPError as error:
         response = error
     except OSError as error:
-        raise DemoError(f"{method} {path}: transport error") from error
+        raise DemoError(f"{method} {path}: transport error ({getattr(error, 'reason', error)})") from error
     with response:
         raw = response.read()
-        result = json.loads(raw) if raw else None
+        try:
+            result = json.loads(raw) if raw else None
+        except (ValueError, UnicodeDecodeError):
+            media = response.headers.get_content_type()
+            raise DemoError(f"{method} {path}: HTTP {response.status}, invalid JSON ({media})") from None
         if response.status not in expected:
             code = result.get("error", {}).get("code") if isinstance(result, dict) else None
             raise DemoError(f"{method} {path}: HTTP {response.status} ({code})")

@@ -27,7 +27,6 @@ class ClusterStack:
         self.env = {**jwt_key_environment(private_environment()), "KUBECONFIG": str(directory / "kubeconfig"), "MEALFLOW_TILT_PARALLEL_UPDATES": "1"}
         self.port = reserve_ports(1)[0]
         self.base = f"https://localhost:{self.port}"
-        self.forward = None
         self.created = False
         self.invitations = {}
         self.images = {}
@@ -45,8 +44,16 @@ class ClusterStack:
         # Compile on the Docker host before the small local control plane starts.
         # Tilt still verifies and deploys these exact source images via build cache.
         self.call(ROOT / "scripts/build-images.sh", timeout=3600)
+        # Publish only the Ingress listener on loopback. A kubectl port-forward
+        # can terminate when one connection fails, taking every SSE stream with it.
+        edge_port = 30443
+        config = {"kind": "Cluster", "apiVersion": "kind.x-k8s.io/v1alpha4",
+                  "nodes": [{"role": "control-plane", "extraPortMappings": [{
+                      "containerPort": edge_port, "hostPort": self.port, "listenAddress": "127.0.0.1"}]}]}
+        cluster_config = self.directory / "kind.json"
+        cluster_config.write_text(json.dumps(config))
         self.created = True
-        self.call("kind", "create", "cluster", "--name", self.cluster, "--image", "kindest/node:v1.35.0", "--wait", "180s", timeout=480)
+        self.call("kind", "create", "cluster", "--name", self.cluster, "--config", cluster_config, "--image", "kindest/node:v1.35.0", "--wait", "180s", timeout=480)
         sys.path.insert(0, str(ROOT / "k8s"))
         from render import POSTGRES, KAFKA, ELASTICSEARCH, TRAEFIK
         for image in (POSTGRES, KAFKA, ELASTICSEARCH, TRAEFIK):
@@ -64,14 +71,23 @@ class ClusterStack:
         cert.write_bytes(base64.b64decode(self.kube("get", "secret", "ingress-tls", "-o", "jsonpath={.data.tls\\.crt}", capture=True)))
         os.environ["SSL_CERT_FILE"] = str(cert)
         self.tls = ssl.create_default_context(cafile=str(cert))
-        self.forward = subprocess.Popen(["kubectl", "-n", "mealflow", "port-forward", "svc/mealflow-ingress", f"{self.port}:443"],
-                                        env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ingress = self.get("service", "mealflow-ingress")["spec"]
+        front = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "local-ingress"},
+                 "spec": {"type": "NodePort", "selector": ingress["selector"], "ports": [{
+                     "port": 443, "targetPort": ingress["ports"][0]["targetPort"], "nodePort": edge_port}]}}
+        self.kube("create", "-f", "-", input_text=json.dumps(front))
+        last_error = None
+
         def ready():
+            nonlocal last_error
             try:
                 return request(self.base, "GET", "/readyz", expected=(204,))[0] == 204
-            except DemoError:
+            except DemoError as error:
+                if str(error) != last_error:
+                    last_error = str(error)
+                    print(last_error, file=sys.stderr)
                 return False
-        wait_for("TLS ingress ready", ready)
+        wait_for("TLS ingress ready", ready, timeout=120)
         self.seed()
 
     def seed(self):
@@ -114,10 +130,17 @@ class ClusterStack:
         if not count:
             wait_for(f"{service} pods terminated", lambda: not self.get("pods", "-l", "app.kubernetes.io/name=" + service)["items"], timeout=90)
 
+    def report_ingress(self):
+        for line in self.kube("logs", "deployment/mealflow-ingress", "--tail=15", capture=True).splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if "DownstreamStatus" in row:
+                fields = ("RequestMethod", "RequestPath", "DownstreamStatus", "OriginStatus", "ServiceAddr")
+                print("Ingress", {field: row.get(field) for field in fields}, file=sys.stderr)
+
     def close(self):
-        if self.forward:
-            self.forward.terminate()
-            self.forward.wait(timeout=15)
         if self.created:
             self.call("kind", "delete", "cluster", "--name", self.cluster, timeout=180)
 
@@ -186,8 +209,30 @@ def rate_evidence(stack):
         "Auth", "Public", "Checkout", "Commands", "Stream", "ProtectedIP", "Other")})
     stack.kube("set", "env", "deployment/api-gateway", "GATEWAY_TRAFFIC_CONFIG=" + traffic)
     stack.kube("rollout", "status", "deployment/api-gateway", "--timeout=120s")
-    wait_for("two ready demo gateways", lambda: len(stack.endpoints("api-gateway")) == 2)
+    def replacements():
+        current = stack.endpoints("api-gateway")
+        return current if len(current) == 2 and set(current).isdisjoint(pods) else None
+
+    new_pods = wait_for("two replacement Gateway endpoints", replacements)
+    wait_for_routes(stack, new_pods)
     return {"readyReplicas": pods, "http200": codes.count(200), "http429": codes.count(429), "rejectionCounters": counters}
+
+
+def wait_for_routes(stack, pods):
+    """Observe a successful public read through each expected Gateway."""
+    pending = set(pods)
+    def probe():
+        request_id = str(uuid.uuid4())
+        try:
+            request(stack.base, "GET", "/restaurants/" + RESTAURANT, request_id=request_id)
+        except DemoError:
+            return False
+        for pod in tuple(pending):
+            if any("gateway upstream result" in line and f"requestId={request_id}" in line and "status=200" in line
+                   for line in stack.logs(pod).splitlines()):
+                pending.remove(pod)
+        return not pending
+    wait_for("ingress traffic through " + ", ".join(pods), probe, timeout=90)
 
 
 def checkout_failover(stack, stream, evidence):
@@ -219,6 +264,7 @@ def checkout_failover(stack, stream, evidence):
         stack.scale("api-gateway", 1)
         survivors = stack.endpoints("api-gateway")
         require(len(survivors) == 1 and victim not in survivors, "checkout gateway did not leave ready endpoints")
+        wait_for_routes(stack, survivors)
         cursor = stream.recover_removed_gateway(victim)
         _, replay = request(stack.base, "POST", order_path + "/checkout", token=customer, body=checkout, key=key, correlation=correlation)
         require(replay == saved["body"], "cross-replica replay did not return saved checkout")
@@ -274,6 +320,13 @@ def main():
             result = {"acceptance": "K03-AC1", "cluster": stack.cluster, "imageIDs": stack.images, "GW-02": rate,
                       "GW-04": failover, "SSE-01": consumer, "FI-17": isolation, "orders": [first, second]}
             print(json.dumps(result, indent=2))
+        except Exception:
+            if stack.images:
+                try:
+                    stack.report_ingress()
+                except (DemoError, OSError, subprocess.TimeoutExpired) as error:
+                    print(f"Ingress diagnostics unavailable ({error})", file=sys.stderr)
+            raise
         finally:
             stack.close()
 
