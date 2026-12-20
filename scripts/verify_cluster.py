@@ -132,15 +132,19 @@ class ClusterStack:
         if not count:
             wait_for(f"{service} pods terminated", lambda: not self.get("pods", "-l", "app.kubernetes.io/name=" + service)["items"], timeout=90)
 
-    def report_ingress(self):
-        for line in self.kube("logs", "deployment/mealflow-ingress", "--tail=15", capture=True).splitlines():
+    def ingress_records(self):
+        for line in self.kube("logs", "deployment/mealflow-ingress", "--tail=50", capture=True).splitlines():
             try:
                 row = json.loads(line)
             except ValueError:
                 continue
             if "DownstreamStatus" in row:
-                fields = ("RequestMethod", "RequestPath", "DownstreamStatus", "OriginStatus", "ServiceAddr")
-                print("Ingress", {field: row.get(field) for field in fields}, file=sys.stderr)
+                yield row
+
+    def report_ingress(self):
+        fields = ("RequestMethod", "RequestPath", "DownstreamStatus", "OriginStatus", "ServiceAddr")
+        for row in self.ingress_records():
+            print("Ingress", {field: row.get(field) for field in fields}, file=sys.stderr)
 
     def close(self):
         if self.created:
@@ -224,10 +228,13 @@ def wait_for_routes(stack, pods):
     """Observe a successful public read through each expected Gateway."""
     pending = set(pods)
     def probe():
-        request_id = str(uuid.uuid4())
         try:
-            request(stack.base, "GET", "/restaurants/" + RESTAURANT, request_id=request_id)
-        except DemoError:
+            with urllib.request.urlopen(stack.base + "/restaurants/" + RESTAURANT, context=stack.tls, timeout=10) as response:
+                response.read()
+                request_id = response.headers.get("X-Request-ID")
+                if response.status != 200 or not request_id:
+                    return False
+        except OSError:
             return False
         for pod in tuple(pending):
             if any("gateway upstream result" in line and f"requestId={request_id}" in line and "status=200" in line
@@ -241,20 +248,28 @@ def checkout_failover(stack, stream, evidence):
     def operation(order_path, customer, checkout, key, correlation):
         order_id = order_path.rsplit("/", 1)[-1]
         order = sql_id(order_id)
-        lost_request = str(uuid.uuid4())
+        gateway_pods = stack.get("pods", "-l", "app.kubernetes.io/name=api-gateway")["items"]
+        backends = {pod["status"]["podIP"] + ":8080": pod["metadata"]["name"] for pod in gateway_pods}
+        checkout_path = order_path + "/checkout"
         connection = http.client.HTTPSConnection("localhost", stack.port, context=stack.tls, timeout=15)
         try:
-            connection.request("POST", order_path + "/checkout", body=json.dumps(checkout), headers={
+            connection.request("POST", checkout_path, body=json.dumps(checkout), headers={
                 "Authorization": "Bearer " + customer, "Content-Type": "application/json", "Idempotency-Key": key,
-                "X-Correlation-ID": correlation, "X-Request-ID": lost_request, "Connection": "close"})
+                "X-Correlation-ID": correlation, "Connection": "close"})
             def committed():
                 raw = stack.query("order", f"SELECT json_build_object('status',response_status,'body',convert_from(response_bytes,'UTF8')::jsonb) FROM command_results WHERE order_id={order} AND idempotency_key='{uuid.UUID(key)}';")
                 return json.loads(raw) if raw else None
             saved = wait_for("checkout durable commit without reading HTTP response", committed, timeout=25)
             def original_gateway():
-                matches = [pod for pod in stack.endpoints("api-gateway") if lost_request in stack.logs(pod)]
-                return matches[0] if len(matches) == 1 else None
-            victim = wait_for("original checkout gateway", original_gateway, timeout=20)
+                # This is the first checkout on this order. Traefik records the
+                # selected backend even when the client never reads headers.
+                records = [row for row in stack.ingress_records() if row.get("RequestMethod") == "POST"
+                           and row.get("RequestPath") == checkout_path and row.get("OriginStatus") == 200]
+                require(len(records) <= 1, "multiple initial checkout attempts reached ingress")
+                return records[0]["ServiceAddr"] if records else None
+            address = wait_for("original checkout gateway", original_gateway, timeout=20)
+            require(address in backends, "ingress selected an unexpected checkout gateway")
+            victim = backends[address]
         finally:
             # The client closes without reading any response bytes.
             connection.close()
@@ -272,7 +287,7 @@ def checkout_failover(stack, stream, evidence):
         require(replay == saved["body"], "cross-replica replay did not return saved checkout")
         count = stack.query("order", f"SELECT count(*) FROM outbox_events WHERE aggregate_id={order} AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.payment-requested';")
         require(count == "1", "checkout replay produced duplicate payment requests")
-        evidence.update({"orderId": order_id, "correlationId": correlation, "lostRequestId": lost_request, "removedGateway": victim,
+        evidence.update({"orderId": order_id, "correlationId": correlation, "originalIngressBackend": address, "removedGateway": victim,
                          "survivingGateway": survivors[0], "savedResponseStatus": saved["status"], "paymentRequests": 1,
                          "savedCursor": cursor, "resumedGateway": stream.gateway})
         return saved["body"], replay

@@ -38,10 +38,8 @@ def wait_for(label, check, timeout=60):
         time.sleep(0.2)
 
 
-def request(base, method, path, *, token=None, body=None, key=None, correlation=None, expected=(200,), request_id=None):
+def request(base, method, path, *, token=None, body=None, key=None, correlation=None, expected=(200,)):
     headers = {"Accept": "application/json"}
-    if request_id:
-        headers["X-Request-ID"] = request_id
     if token:
         headers["Authorization"] = "Bearer " + token
     if key:
