@@ -56,10 +56,14 @@ def request(base, method, path, *, token=None, body=None, key=None, correlation=
     except urllib.error.HTTPError as error:
         response = error
     except OSError as error:
-        raise DemoError(f"{method} {path}: transport error") from error
+        raise DemoError(f"{method} {path}: transport error ({getattr(error, 'reason', error)})") from error
     with response:
         raw = response.read()
-        result = json.loads(raw) if raw else None
+        try:
+            result = json.loads(raw) if raw else None
+        except (ValueError, UnicodeDecodeError):
+            media = response.headers.get_content_type()
+            raise DemoError(f"{method} {path}: HTTP {response.status}, invalid JSON ({media})") from None
         if response.status not in expected:
             code = result.get("error", {}).get("code") if isinstance(result, dict) else None
             raise DemoError(f"{method} {path}: HTTP {response.status} ({code})")
@@ -271,7 +275,7 @@ def verify_archive(stack, order_id, correlation, final_version):
 
 
 def delivery_timeline(stack, tokens, ids, stream, food_first, popularity,
-                      before_driver_actions=None, after_driver_actions=None):
+                      before_driver_actions=None, after_driver_actions=None, checkout_operation=None):
     customer, owner, driver_a, driver_b = (tokens[name] for name in ("customer", "owner", "driver_a", "driver_b"))
     base = stack.base
     correlation = str(uuid.uuid4())
@@ -296,10 +300,13 @@ def delivery_timeline(stack, tokens, ids, stream, food_first, popularity,
             f"unexpected authoritative quote on {order_id}")
     checkout = {"quoteId": quote["quoteId"], "expectedVersion": quote["draftVersion"]}
     key = str(uuid.uuid4())
-    _, paid = request(base, "POST", order_path + "/checkout", token=customer, body=checkout,
-                      key=key, correlation=correlation)
-    _, replay = request(base, "POST", order_path + "/checkout", token=customer, body=checkout,
-                        key=key, correlation=correlation)
+    if checkout_operation is None:
+        _, paid = request(base, "POST", order_path + "/checkout", token=customer, body=checkout,
+                          key=key, correlation=correlation)
+        _, replay = request(base, "POST", order_path + "/checkout", token=customer, body=checkout,
+                            key=key, correlation=correlation)
+    else:
+        paid, replay = checkout_operation(order_path, customer, checkout, key, correlation)
     require(paid == replay and paid["status"] == "PAYMENT_PENDING" and paid["orderId"] == order_id,
             "checkout retry changed committed result")
 

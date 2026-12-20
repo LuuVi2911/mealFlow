@@ -130,3 +130,17 @@ to that CIDR before starting Tilt. `./scripts/verify-manifests.sh` creates a
 separate disposable kind cluster, validates the manifests and actual Tilt
 workflow, verifies TLS ingress and tests a failed migration in an isolated
 namespace. It removes only the generated verification cluster on exit.
+
+### Cluster rollout and recovery demo
+
+Run `./scripts/verify-cluster.sh` with the same prerequisites as the manifest
+verifier. The script starts a separate disposable kind cluster, deploys the
+Tiltfile, seeds all demo accounts, catalog and drivers, and runs both delivery
+timelines through trusted TLS Ingress. It captures image IDs, order and
+correlation IDs, per-replica rate counters, history, SSE cursors, and archived
+Kafka coordinates. A deliberately unread checkout response is verified against
+the durable saved result, the serving Gateway is removed, and the same key is
+replayed through the surviving replica. The demo also restarts Notification
+with committed progress in flight and checks Search outage isolation. The
+verification script exits nonzero on any failed assertion and removes its own
+cluster; redirect stdout to a private file to retain the JSON evidence.

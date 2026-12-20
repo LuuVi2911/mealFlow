@@ -11,7 +11,7 @@ watch_file('delivery-service/cmd/delivery-service/route-fixture-v1.json')
 watch_file('scripts/fixtures/demo-drivers-v1.json')
 k8s_yaml(local(['python3', '-B', 'k8s/render.py', '--trusted-proxies', trusted]))
 services = ['user', 'order', 'payment', 'restaurant', 'delivery', 'notification', 'search']
-update_settings(max_parallel_updates=2)
+update_settings(max_parallel_updates=int(os.getenv('MEALFLOW_TILT_PARALLEL_UPDATES', '2')))
 for name in services:
     module = name + '-service'
     migrations = listdir(module + '/internal/repository/migrations')
