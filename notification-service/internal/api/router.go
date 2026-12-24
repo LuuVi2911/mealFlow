@@ -12,6 +12,7 @@ import (
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/domain"
 	"github.com/go-chi/chi/v5"
@@ -129,7 +130,7 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.notifications.List(r.Context(), recipient, after, int32(limit))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+		writeFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rows)
@@ -152,7 +153,7 @@ func (h handler) read(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, domain.ErrNotificationNotFound):
 		writeError(w, http.StatusNotFound, "NOTIFICATION_NOT_FOUND")
 	default:
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+		writeFailure(w, err)
 	}
 }
 
@@ -165,4 +166,12 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 func writeError(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "requestId": w.Header().Get("X-Request-ID")}})
+}
+
+func writeFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, dbpool.ErrUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "NOTIFICATION_UNAVAILABLE")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
 }

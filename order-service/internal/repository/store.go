@@ -2,10 +2,10 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/repository/db"
 	"github.com/google/uuid"
@@ -14,21 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var ErrPoolUnavailable = errors.New("order database pool unavailable")
-
-// Bound only acquisition. The caller's context still controls statements and commit.
-func (s *Store) acquire(ctx context.Context) (*pgxpool.Conn, error) {
-	wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	conn, err := s.pool.Acquire(wait)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%w: %w", ErrPoolUnavailable, err)
-		}
-		return nil, fmt.Errorf("acquire order connection: %w", err)
-	}
-	return conn, nil
-}
+var ErrPoolUnavailable = dbpool.ErrUnavailable
 
 // Store owns only the Order database.
 type Store struct {
@@ -50,23 +36,12 @@ func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error
 // WithTransaction supports a savepoint for workflow outcomes. The receipt and
 // eventual effect or durable deferral still share the outer transaction.
 func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) error {
-	conn, err := s.acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	return pgx.BeginFunc(ctx, conn, apply)
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, apply)
 }
 
 // Ready checks the migrated schema with the runtime database identity.
 func (s *Store) Ready(ctx context.Context) error {
-	conn, err := s.acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	_, err = conn.Exec(ctx, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events, workflow_diagnostics, payment_reconciliations, order_workflow_facts, order_delivery_offer_links, order_reviews, kitchen_stall_alerts WHERE false")
-	return err
+	return dbpool.Ready(ctx, s.pool, "SELECT 1 FROM orders, draft_items, order_quotes, outbox_events, workflow_diagnostics, payment_reconciliations, order_workflow_facts, order_delivery_offer_links, order_reviews, kitchen_stall_alerts WHERE false")
 }
 
 func CreateDraft(ctx context.Context, q *db.Queries, identity domain.DraftIdentity) (db.Order, error) {
@@ -231,13 +206,8 @@ func Timestamp(at time.Time) pgtype.Timestamptz {
 
 // ReadSnapshot keeps a detail or history read consistent across related tables.
 func (s *Store) ReadSnapshot(ctx context.Context, read func(*db.Queries) error) error {
-	conn, err := s.acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	return pgx.BeginTxFunc(ctx, conn, options, func(tx pgx.Tx) error {
+	return dbpool.WithTx(ctx, s.pool, options, func(tx pgx.Tx) error {
 		return read(db.New(tx))
 	})
 }

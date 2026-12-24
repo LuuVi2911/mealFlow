@@ -54,6 +54,23 @@ make check
 
 `make format` formats all modules when intentionally requested. `make check` checks formatting, tests, vet and compilation independently within each service module. Stop local dependencies with `docker compose --env-file .env stop user-db kafka` and preserve volumes.
 
+## PostgreSQL pool budgets
+
+Set each service's peak process count in the shell before launching the stack.
+For example, `ORDER_PEAK_PROCESSES=2` includes one replacement during restart.
+The default is two. Reserve at least four additional connections per primary
+for migrations, maintenance and operator commands with `ORDER_JOB_CONNECTIONS`
+(default four). Replace `ORDER` with the owning service prefix. Use consistent
+values across replicas. The check relies on declared concurrency.
+
+Each process uses up to eight ordinary connections. Order adds up to two
+archive connections. Each service except Search reserves one dedicated publisher
+session. Startup rejects totals exceeding PostgreSQL's connection limit minus
+the greater of 20 or the server's reserved slots. Pool admission waits at most
+100 ms within the caller's deadline. Statement and lock timeouts default to
+5 s and 1 s respectively. Run `./scripts/verify-db.sh X05` with Docker running
+to check saturation, rollback, restart overlap and Kafka replay.
+
 ## Run User and Gateway locally
 
 Start PostgreSQL and Kafka, bootstrap the User runtime role and topic, and generate a local JWT key pair:

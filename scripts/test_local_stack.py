@@ -34,6 +34,15 @@ class LocalStackTest(unittest.TestCase):
             self.assertEqual(app["environment"][name.upper()+"_KAFKA_BROKERS"], "kafka:29092")
             self.assertIn(name+"-db", app["depends_on"])
 
+    @patch.dict("os.environ", {"ORDER_PEAK_PROCESSES": "7", "ORDER_JOB_CONNECTIONS": "9"})
+    def test_pool_settings_reach_only_the_owner(self):
+        with TemporaryDirectory() as path, patch("demo_local.reserve_ports", return_value=range(20000, 20020)):
+            stack = ComposeStack(Path(path))
+            for name in STATEFUL:
+                for env in (stack.runtime(name), stack.apps[name + "-service"]["environment"]):
+                    self.assertEqual(env.get("ORDER_PEAK_PROCESSES"), "7" if name == "order" else None)
+                    self.assertEqual(env.get("ORDER_JOB_CONNECTIONS"), "9" if name == "order" else None)
+
     def test_restart_reuses_private_project_and_seeds(self):
         with TemporaryDirectory() as path, patch("demo_local.reserve_ports", return_value=range(20000, 20020)):
             first = ComposeStack(Path(path))

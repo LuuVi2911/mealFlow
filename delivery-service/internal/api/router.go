@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
 	"github.com/go-chi/chi/v5"
 )
@@ -179,4 +180,12 @@ func writeError(w http.ResponseWriter, status int, code string) {
 			"requestId": w.Header().Get("X-Request-ID"),
 		},
 	})
+}
+
+func writeFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, dbpool.ErrUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "DELIVERY_UNAVAILABLE")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
 }

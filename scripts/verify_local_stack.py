@@ -30,7 +30,7 @@ def inventory(stack):
         """))
     require(all(row["cpu"] and row["memory"] for row in images.values()), "missing resource limit")
     return {"images": images, "databases": databases, "seeds": stack.check(),
-            "fixture": "demo-drivers-v1", "poolCaps": {"user": "pgx default", "other": 8, "orderArchive": 2}}
+            "fixture": "demo-drivers-v1", "poolCaps": {"runtimeMax": 8, "jobMax": 1, "orderArchive": 2}}
 
 
 def verify(stack):

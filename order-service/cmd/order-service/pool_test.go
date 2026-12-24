@@ -21,12 +21,14 @@ func TestOrderPoolBudget(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("ORDER_PEAK_PROCESSES", test.peak)
-			config, err := orderPoolConfig(t.Context(), database.RuntimeURL)
+			config, err := orderPoolConfig(t.Context(), database.RuntimeURL+"&pool_max_conns=8")
 			if (err == nil) != test.valid {
 				t.Fatalf("valid=%t err=%v", test.valid, err)
 			}
 			if err == nil && (config.MaxConns != 8 || config.MinConns != 0 ||
 				config.MaxConnIdleTime != 5*time.Minute || config.MaxConnLifetime != 30*time.Minute ||
+				config.ConnConfig.RuntimeParams["statement_timeout"] == "" ||
+				config.ConnConfig.RuntimeParams["lock_timeout"] == "" ||
 				config.MaxConnLifetimeJitter <= 0) {
 				t.Fatal("unexpected pool settings")
 			}

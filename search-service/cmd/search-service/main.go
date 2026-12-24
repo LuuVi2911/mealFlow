@@ -14,6 +14,7 @@ import (
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/elasticsearch"
@@ -51,18 +52,15 @@ func run(ctx context.Context, args []string) error {
 	return errors.New("expected serve, migrate or reindex")
 }
 
-func runtimePool(ctx context.Context) (*pgxpool.Pool, error) {
+func runtimePool(ctx context.Context, job bool) (*pgxpool.Pool, error) {
 	dsn := os.Getenv("SEARCH_DATABASE_URL")
 	if dsn == "" {
 		return nil, errors.New("missing SEARCH_DATABASE_URL")
 	}
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return nil, err
+	if job {
+		return dbpool.OpenJob(ctx, dsn, "SEARCH")
 	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	return pgxpool.NewWithConfig(ctx, config)
+	return dbpool.Open(ctx, dsn, "SEARCH")
 }
 
 func indexClient() (*elasticsearch.Client, error) {
@@ -76,7 +74,7 @@ func indexClient() (*elasticsearch.Client, error) {
 func reindex(ctx context.Context) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pool, err := runtimePool(startup)
+	pool, err := runtimePool(startup, true)
 	if err != nil {
 		return err
 	}
@@ -100,7 +98,7 @@ func reindex(ctx context.Context) error {
 func serve(ctx context.Context) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pool, err := runtimePool(startup)
+	pool, err := runtimePool(startup, false)
 	if err != nil {
 		return err
 	}

@@ -60,7 +60,7 @@ func (h handler) stream(policy StreamPolicy) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+			writeFailure(w, err)
 			return
 		}
 		// Check write-deadline support before starting the HTTP stream. Each

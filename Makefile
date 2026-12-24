@@ -1,7 +1,7 @@
 GO_VERSION := 1.27.5
 SQLC_VERSION := v1.30.0
 MIGRATE_VERSION := v4.19.0
-MODULES := contracts api-gateway user-service order-service payment-service restaurant-service delivery-service notification-service search-service
+MODULES := contracts dbpool api-gateway user-service order-service payment-service restaurant-service delivery-service notification-service search-service
 
 .PHONY: format check-format test vet build check tools
 

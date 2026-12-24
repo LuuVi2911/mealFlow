@@ -38,7 +38,7 @@ func (h fulfilmentHandler) active(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, domain.ErrDetailsUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "DELIVERY_DETAILS_UNAVAILABLE")
 	default:
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+		writeFailure(w, err)
 	}
 }
 
@@ -82,7 +82,7 @@ func (h fulfilmentHandler) action(action string) http.HandlerFunc {
 		case errors.Is(err, domain.ErrInvalidFailureReason):
 			writeError(w, http.StatusUnprocessableEntity, "INVALID_FAILURE_REASON")
 		default:
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+			writeFailure(w, err)
 		}
 	}
 }

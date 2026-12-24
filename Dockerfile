@@ -4,6 +4,7 @@ ARG SERVICE
 WORKDIR /src
 ENV GOWORK=off CGO_ENABLED=0
 COPY contracts/ ./contracts/
+COPY dbpool/ ./dbpool/
 COPY ${SERVICE}/go.mod ${SERVICE}/go.sum ./${SERVICE}/
 WORKDIR /src/${SERVICE}
 RUN go mod download

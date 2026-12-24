@@ -72,6 +72,6 @@ func (h driverHandler) set(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, domain.ErrInvalidAvailability):
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_AVAILABILITY")
 	default:
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+		writeFailure(w, err)
 	}
 }

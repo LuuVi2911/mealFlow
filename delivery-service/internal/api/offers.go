@@ -33,7 +33,7 @@ func (h offerHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	offers, err := h.consent.List(r.Context(), driver)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+		writeFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, offers)
@@ -65,7 +65,7 @@ func (h offerHandler) decision(action string) http.HandlerFunc {
 		case errors.Is(err, domain.ErrCommandConflict):
 			writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
 		default:
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR")
+			writeFailure(w, err)
 		}
 	}
 }
