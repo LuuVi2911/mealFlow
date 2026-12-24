@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 && $1 == X05 ]] || { echo "Usage: $0 X05" >&2; exit 2; }
+[[ $# == 1 && ( $1 == X05 || $1 == X09 ) ]] || { echo "Usage: $0 X05|X09" >&2; exit 2; }
 export GOWORK=off
 
 check() {
@@ -10,10 +10,18 @@ check() {
         printf '%s\n' "$output" >&2
         return 1
     }
-    printf '%s\n' "$output" | grep -E '(^--- PASS: |held=|replayed offset|sessions=)'
+    printf '%s\n' "$output" | grep -E '(^--- PASS: |held=|replayed offset|sessions=|pending_offers=)'
     grep -q "^--- PASS: $3 " <<< "$output"
     if grep -q -- '--- SKIP:' <<< "$output"; then return 1; fi
 }
+
+if [[ $1 == X09 ]]; then
+    unset MEALFLOW_TEST_KAFKA_BROKERS
+    python3 -B scripts/verify_indexes.py
+    check delivery-service ./internal/application TestDispatchContention
+    check delivery-service ./internal/application TestOfferConsentAndExpiry
+    exit 0
+fi
 
 check dbpool . TestBudget
 for owner in user order restaurant payment delivery notification search; do
