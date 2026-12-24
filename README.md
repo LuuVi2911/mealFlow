@@ -172,3 +172,43 @@ The fixture omits unrelated notification and outbox parent records. Insert
 rates include synthetic data generation and index writes, exclude those foreign
 key checks and commit, and do not estimate application throughput. Compare
 runs under the same conditions. Small tables may use sequential scans.
+
+## Local database maintenance
+
+Use PostgreSQL 17 or newer client tools and a private loopback URL in
+`<OWNER>_MAINTENANCE_DATABASE_URL`. Create a separate non-superuser login
+named `<owner>_maintenance` in lowercase for each primary. Grant CONNECT,
+schema USAGE and SELECT only on the owning outbox and diagnostic tables where
+present. Notification also needs SELECT on notifications and expirable_displays.
+Keep migration credentials separate. The following commands run once.
+
+```bash
+python3 -B scripts/maintenance.py order dry-run
+python3 -B scripts/maintenance.py order vacuum-status
+python3 -B scripts/maintenance.py order index-review
+./scripts/verify-db.sh X10
+```
+
+Run retention at 02:15 UTC daily and review indexes Sunday at 03:30 UTC.
+Scheduling is external. Check the missed-cycle flag, last success under
+`.local/maintenance`, WAL delta and skip counts. Outbox coordinates, archive
+coverage and replay floors are unavailable locally. Preserve all outboxes,
+diagnostics, archives, processed events and commands. Never infer consumption
+from publication time alone.
+
+Only the notification owner can grant EXECUTE on
+`expire_notification_displays(timestamptz)` to its maintenance role. Leave
+this disabled until a backup restore and replay check pass. Then set
+`MEALFLOW_RESTORE_REPLAY_VERIFIED=yes` and supply measured free database
+volume space in `MEALFLOW_DB_FREE_BYTES`. Run
+`python3 -B scripts/maintenance.py notification displays` for one batch of
+at most 500 old read displays. The command refuses less than 1 GiB headroom.
+It clears only the payload and advances the recipient floor. A stale cursor
+must resync from REST. Restore from backup before downgrading expired rows.
+
+Inspect autovacuum, dead tuple trends, long transactions and X09 plans before
+considering maintenance. Dead fraction is a table churn indicator, not an
+index bloat measurement. Compare index sizes at equal live cardinality. Use
+ordinary vacuum and analyze first. Index review never rebuilds automatically.
+The X10 test deliberately interrupts a concurrent rebuild only on a fresh
+disposable stack, checks the invalid remnant and validates recovery.
