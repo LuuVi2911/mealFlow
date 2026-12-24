@@ -145,3 +145,30 @@ Run `./scripts/verify-local-stack.sh` for the isolated K05 check. It builds and
 verifies the images, runs both delivery timelines with the host demo's traffic
 settings, restarts the stack and checks persisted records. It removes its own
 disposable fixture after verification. Normal startup uses Gateway defaults.
+
+## PostgreSQL plan checks
+
+Run `./scripts/verify-db.sh X09` with Docker, Go and Python 3.10+.
+The command creates a network-isolated PostgreSQL 17.6 container, applies each
+owner's migrations in a separate transaction, and rolls back each fixture.
+It checks generic prepared statements from sqlc on 200 and 100,000 rows,
+then runs the Delivery contention and consent tests on disposable adapters.
+The first output line names a fresh temporary directory containing JSON plans,
+buffer counts, partial index definitions, byte sizes and bulk insert rates.
+Copy those reports before temporary files are cleaned up.
+
+| Query | Eligibility and access path |
+|---|---|
+| LockDueDrafts | DRAFT by expiry and ID |
+| GetAvailability, LockAvailability | Primary key for any driver status, including offline |
+| LockEligibleDriver | AVAILABLE by zone, availability time and driver ID |
+| LockDueDelivery | WAITING_FOR_DRIVER by next match time and ID, excluding pending offers |
+| LockDueWaitingDelivery | WAITING_FOR_DRIVER by dispatch deadline and ID, with a pending offer expiry check |
+| GetPendingOffer | Unique pending offer by delivery ID |
+| LockDueJob | Pending retry and leased expiry indexes, each ordered by due time and ID |
+| NextUnpublishedEvent | Unpublished rows by aggregate ID, version and ordinal, prefixed by aggregate kind for Restaurant and Delivery |
+
+The fixture omits unrelated notification and outbox parent records. Insert
+rates include synthetic data generation and index writes, exclude those foreign
+key checks and commit, and do not estimate application throughput. Compare
+runs under the same conditions. Small tables may use sequential scans.
