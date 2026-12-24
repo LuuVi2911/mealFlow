@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from demo_local import LocalStack, MODULES, ROOT, STATEFUL, run
+from demo_local import LocalStack, MODULES, ROOT, STATEFUL, pool_settings, run
 from demo_workflow import DemoError, require, wait_for
 
 
@@ -32,6 +32,7 @@ def compose_apps(tag, port, directory):
         else:
             name = module.removesuffix("-service")
             prefix = name.upper()
+            env.update(pool_settings(prefix))
             app["depends_on"] = {dependency: {"condition": "service_healthy"}
                                  for dependency in (name + "-db", "kafka")}
             env[f"{prefix}_HTTP_ADDR"] = "0.0.0.0:8080"

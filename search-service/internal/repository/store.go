@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/search-service/internal/repository/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -17,12 +18,11 @@ type Store struct{ pool *pgxpool.Pool }
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 func (s *Store) WithTx(ctx context.Context, apply func(*db.Queries) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return apply(db.New(tx)) })
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error { return apply(db.New(tx)) })
 }
 
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, "SELECT indexing_jobs.lease_token,indexing_jobs.lease_until,indexing_jobs.completed_at FROM projection_clock,restaurant_projections,food_projections,indexing_jobs,indexing_failures,reindex_runs,processed_events,search_diagnostics,delivered_orders,food_popularity WHERE false")
-	return err
+	return dbpool.Ready(ctx, s.pool, "SELECT indexing_jobs.lease_token,indexing_jobs.lease_until,indexing_jobs.completed_at FROM projection_clock,restaurant_projections,food_projections,indexing_jobs,indexing_failures,reindex_runs,processed_events,search_diagnostics,delivered_orders,food_popularity WHERE false")
 }
 
 func Timestamp(at time.Time) pgtype.Timestamptz {
@@ -36,7 +36,7 @@ var ErrRebuildInProgress = errors.New("search rebuild already in progress")
 // while Elasticsearch is called. Session advisory locks cannot leak back into
 // the pool, even when cancellation interrupts lock acquisition.
 func (s *Store) WithRebuildSession(ctx context.Context, run func(*db.Queries) error) (err error) {
-	conn, err := s.pool.Acquire(ctx)
+	conn, err := dbpool.Acquire(ctx, s.pool)
 	if err != nil {
 		return fmt.Errorf("acquire rebuild session: %w", err)
 	}

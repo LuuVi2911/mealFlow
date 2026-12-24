@@ -17,6 +17,7 @@ import (
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
@@ -86,18 +87,15 @@ func newHandler(fixturePath, orderToken string) (http.Handler, error) {
 	return api.NewRouter(routes, orderToken, nil)
 }
 
-func runtimePool(ctx context.Context) (*pgxpool.Pool, error) {
+func runtimePool(ctx context.Context, job bool) (*pgxpool.Pool, error) {
 	dsn := os.Getenv("DELIVERY_DATABASE_URL")
 	if dsn == "" {
 		return nil, errors.New("missing DELIVERY_DATABASE_URL")
 	}
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return nil, err
+	if job {
+		return dbpool.OpenJob(ctx, dsn, "DELIVERY")
 	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	return pgxpool.NewWithConfig(ctx, config)
+	return dbpool.Open(ctx, dsn, "DELIVERY")
 }
 
 func seedDrivers(ctx context.Context) error {
@@ -116,7 +114,9 @@ func seedDrivers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pool, err := runtimePool(ctx)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	pool, err := runtimePool(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func serve(ctx context.Context) error {
 	}
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pool, err := runtimePool(startup)
+	pool, err := runtimePool(startup, false)
 	if err != nil {
 		return err
 	}

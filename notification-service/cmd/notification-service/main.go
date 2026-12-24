@@ -15,12 +15,12 @@ import (
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/notification-service/internal/repository/migrations"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const serviceName = "notification-service"
@@ -55,13 +55,7 @@ func serve(ctx context.Context) error {
 	if dsn == "" {
 		return errors.New("missing NOTIFICATION_DATABASE_URL")
 	}
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return err
-	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	pool, err := pgxpool.NewWithConfig(startup, config)
+	pool, err := dbpool.Open(startup, dsn, "NOTIFICATION")
 	if err != nil {
 		return err
 	}

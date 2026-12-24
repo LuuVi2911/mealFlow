@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
 	"github.com/go-chi/chi/v5"
@@ -67,6 +68,8 @@ func respondOwner(w http.ResponseWriter, r *http.Request, status int, value any,
 		writeError(w, r, http.StatusConflict, "CATALOG_CONFLICT")
 	case errors.Is(err, domain.ErrInvalidFood):
 		writeError(w, r, http.StatusUnprocessableEntity, "INVALID_CATALOG_INPUT")
+	case errors.Is(err, dbpool.ErrUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, "RESTAURANT_UNAVAILABLE")
 	default:
 		slog.Error("owner catalog operation failed", "requestId", requestIDs(r).requestID)
 		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")

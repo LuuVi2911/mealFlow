@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/db"
 	"github.com/google/uuid"
@@ -15,8 +16,8 @@ import (
 // OwnerTransaction serializes commands for one restaurant. Locking ownership
 // first also serializes menu version increments across different food items.
 func (s *Store) OwnerTransaction(ctx context.Context, restaurantID, ownerID uuid.UUID, command func(*db.Queries, db.Restaurant) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := db.New(tx)
 		restaurant, err := q.LockOwnedRestaurant(ctx, db.LockOwnedRestaurantParams{RestaurantID: restaurantID, OwnerID: ownerID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrRestaurantNotFound
@@ -29,7 +30,12 @@ func (s *Store) OwnerTransaction(ctx context.Context, restaurantID, ownerID uuid
 }
 
 func (s *Store) OwnerMenu(ctx context.Context, restaurantID, ownerID uuid.UUID, page domain.Page) (domain.OwnerMenu, error) {
-	row, err := s.queries.GetOwnerMenuPage(ctx, db.GetOwnerMenuPageParams{RestaurantID: restaurantID, OwnerID: ownerID, CursorID: page.Cursor, PageSize: page.Limit + 1})
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return domain.OwnerMenu{}, err
+	}
+	defer conn.Release()
+	row, err := db.New(conn).GetOwnerMenuPage(ctx, db.GetOwnerMenuPageParams{RestaurantID: restaurantID, OwnerID: ownerID, CursorID: page.Cursor, PageSize: page.Limit + 1})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.OwnerMenu{}, domain.ErrRestaurantNotFound
 	}

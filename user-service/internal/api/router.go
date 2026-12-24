@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/domain"
 	"github.com/go-chi/chi/v5"
@@ -141,6 +142,8 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnprocessableEntity, "INVALID_INVITATION")
 	case errors.Is(err, domain.ErrEmailConflict):
 		writeError(w, r, http.StatusConflict, "EMAIL_CONFLICT")
+	case errors.Is(err, dbpool.ErrUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, "USER_UNAVAILABLE")
 	default:
 		slog.Error("registration failed", "requestId", ids.requestID)
 		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")
@@ -168,6 +171,8 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, result)
 	case errors.Is(err, domain.ErrBadCredentials):
 		writeError(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	case errors.Is(err, dbpool.ErrUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, "USER_UNAVAILABLE")
 	default:
 		slog.Error("login failed", "requestId", requestIDs(r).requestID)
 		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")

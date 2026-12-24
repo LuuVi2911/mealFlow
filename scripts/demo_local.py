@@ -26,6 +26,11 @@ def private_environment():
     }
 
 
+def pool_settings(prefix):
+    keys = (prefix + "_PEAK_PROCESSES", prefix + "_JOB_CONNECTIONS")
+    return {key: os.environ[key] for key in keys if key in os.environ}
+
+
 def jwt_key_environment(env):
     # macOS's system LibreSSL may not provide Ed25519 key generation.
     candidates = [
@@ -143,7 +148,7 @@ class LocalStack:
     def runtime(self, name):
         prefix = name.upper()
         env = {
-            **self.env, f"{prefix}_DATABASE_URL": self.dsn(name),
+            **self.env, **pool_settings(prefix), f"{prefix}_DATABASE_URL": self.dsn(name),
             f"{prefix}_HTTP_ADDR": self.addresses[f"{name}-service"],
             f"{prefix}_KAFKA_BROKERS": "127.0.0.1:" + self.config["KAFKA_PORT"],
         }

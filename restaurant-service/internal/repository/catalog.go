@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository/db"
 	"github.com/google/uuid"
@@ -16,17 +17,16 @@ import (
 )
 
 type Store struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
+	pool *pgxpool.Pool
 }
 
 func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool, queries: db.New(pool)}
+	return &Store{pool: pool}
 }
 
 func (s *Store) Ready(ctx context.Context) error {
 	// Verify the schema and runtime role, rather than only the TCP connection.
-	_, err := s.pool.Exec(ctx, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events, restaurant_orders, restaurant_order_items, processed_events, kitchen_diagnostics, kitchen_command_results WHERE false`)
+	err := dbpool.Ready(ctx, s.pool, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events, restaurant_orders, restaurant_order_items, processed_events, kitchen_diagnostics, kitchen_command_results WHERE false`)
 	if err != nil {
 		return fmt.Errorf("check restaurant catalog readiness: %w", err)
 	}
@@ -34,7 +34,12 @@ func (s *Store) Ready(ctx context.Context) error {
 }
 
 func (s *Store) PublicRestaurant(ctx context.Context, id uuid.UUID) (domain.Restaurant, error) {
-	row, err := s.queries.GetPublicRestaurant(ctx, id)
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return domain.Restaurant{}, err
+	}
+	defer conn.Release()
+	row, err := db.New(conn).GetPublicRestaurant(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Restaurant{}, domain.ErrRestaurantNotFound
 	}
@@ -48,7 +53,12 @@ func (s *Store) PublicRestaurant(ctx context.Context, id uuid.UUID) (domain.Rest
 }
 
 func (s *Store) PublicMenu(ctx context.Context, id uuid.UUID, page domain.Page) (domain.Menu, error) {
-	row, err := s.queries.GetPublicMenuPage(ctx, db.GetPublicMenuPageParams{
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return domain.Menu{}, err
+	}
+	defer conn.Release()
+	row, err := db.New(conn).GetPublicMenuPage(ctx, db.GetPublicMenuPageParams{
 		RestaurantID: id, CursorID: page.Cursor, PageSize: page.Limit + 1,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -72,7 +82,12 @@ func (s *Store) PublicMenu(ctx context.Context, id uuid.UUID, page domain.Page) 
 }
 
 func (s *Store) OwnerRestaurants(ctx context.Context, ownerID uuid.UUID, page domain.Page) (domain.RestaurantPage, error) {
-	rows, err := s.queries.ListOwnerRestaurants(ctx, db.ListOwnerRestaurantsParams{
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return domain.RestaurantPage{}, err
+	}
+	defer conn.Release()
+	rows, err := db.New(conn).ListOwnerRestaurants(ctx, db.ListOwnerRestaurantsParams{
 		OwnerUserID: ownerID, CursorID: page.Cursor, PageSize: page.Limit + 1,
 	})
 	if err != nil {
@@ -98,7 +113,7 @@ var catalogFixture string
 // SeedCatalog explicitly loads synthetic demo rows. A repeat seed preserves
 // existing versions and archives so it cannot roll back a later owner edit.
 func SeedCatalog(ctx context.Context, pool *pgxpool.Pool) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	return dbpool.WithTx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, catalogFixture); err != nil {
 			return fmt.Errorf("seed restaurant catalog: %w", err)
 		}

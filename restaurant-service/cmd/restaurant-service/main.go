@@ -14,6 +14,7 @@ import (
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/messaging"
@@ -51,7 +52,7 @@ func run(ctx context.Context, args []string) error {
 	case "seed-catalog":
 		seedCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		pool, err := runtimePool(seedCtx)
+		pool, err := runtimePool(seedCtx, true)
 		if err != nil {
 			return err
 		}
@@ -66,24 +67,21 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func runtimePool(ctx context.Context) (*pgxpool.Pool, error) {
+func runtimePool(ctx context.Context, job bool) (*pgxpool.Pool, error) {
 	dsn := os.Getenv("RESTAURANT_DATABASE_URL")
 	if dsn == "" {
 		return nil, errors.New("missing RESTAURANT_DATABASE_URL")
 	}
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return nil, err
+	if job {
+		return dbpool.OpenJob(ctx, dsn, "RESTAURANT")
 	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	return pgxpool.NewWithConfig(ctx, config)
+	return dbpool.Open(ctx, dsn, "RESTAURANT")
 }
 
 func serve(ctx context.Context) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pool, err := runtimePool(startup)
+	pool, err := runtimePool(startup, false)
 	if err != nil {
 		return err
 	}

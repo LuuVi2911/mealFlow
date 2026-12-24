@@ -13,6 +13,7 @@ import (
 	"time"
 
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/repository"
@@ -144,6 +145,8 @@ func respondCatalog(w http.ResponseWriter, r *http.Request, value any, err error
 		writeJSON(w, http.StatusOK, value)
 	case errors.Is(err, domain.ErrRestaurantNotFound):
 		writeError(w, r, http.StatusNotFound, "RESTAURANT_NOT_FOUND")
+	case errors.Is(err, dbpool.ErrUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, "RESTAURANT_UNAVAILABLE")
 	default:
 		slog.Error("restaurant catalog read failed", "requestId", requestIDs(r).requestID)
 		writeError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR")

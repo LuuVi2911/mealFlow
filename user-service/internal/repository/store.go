@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/repository/db"
 	"github.com/google/uuid"
@@ -23,8 +24,7 @@ func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 func (s *Store) Ready(ctx context.Context) error {
 	// This verifies the schema and runtime role, rather than only the TCP connection.
-	_, err := s.pool.Exec(ctx, "SELECT 1 FROM users, account_invitations, outbox_events WHERE false")
-	return err
+	return dbpool.Ready(ctx, s.pool, "SELECT 1 FROM users, account_invitations, outbox_events WHERE false")
 }
 
 type RegistrationTx struct{ queries *db.Queries }
@@ -32,7 +32,7 @@ type RegistrationTx struct{ queries *db.Queries }
 // WithRegistration runs the local registration commands in one transaction.
 // The callback performs database work and pure event construction only.
 func (s *Store) WithRegistration(ctx context.Context, apply func(*RegistrationTx) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		return apply(&RegistrationTx{queries: db.New(tx)})
 	})
 }
@@ -82,7 +82,7 @@ func (s *Store) SeedInvitation(ctx context.Context, id uuid.UUID, role domain.Ro
 		return domain.ErrInvalidInput
 	}
 	digest := sha256.Sum256([]byte(token))
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		queries := db.New(tx)
 		err := queries.SeedInvitation(ctx, db.SeedInvitationParams{
 			ReservedUserID: id, Role: string(role), TokenHash: digest[:], ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
@@ -102,7 +102,12 @@ func (s *Store) SeedInvitation(ctx context.Context, id uuid.UUID, role domain.Ro
 }
 
 func (s *Store) FindCredentials(ctx context.Context, email string) (domain.Credentials, error) {
-	row, err := db.New(s.pool).FindCredentials(ctx, email)
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return domain.Credentials{}, err
+	}
+	defer conn.Release()
+	row, err := db.New(conn).FindCredentials(ctx, email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Credentials{}, domain.ErrBadCredentials
 	}

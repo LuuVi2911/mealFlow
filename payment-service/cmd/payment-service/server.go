@@ -13,12 +13,12 @@ import (
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/repository"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 //go:embed decision-fixture-v1.json
@@ -47,13 +47,7 @@ func serve(ctx context.Context) error {
 	}
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return err
-	}
-	config.MaxConns = min(config.MaxConns, 8)
-	config.MinConns = min(config.MinConns, config.MaxConns)
-	pool, err := pgxpool.NewWithConfig(startup, config)
+	pool, err := dbpool.Open(startup, dsn, "PAYMENT")
 	if err != nil {
 		return err
 	}

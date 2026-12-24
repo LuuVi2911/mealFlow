@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/messaging"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/repository"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func serve(ctx context.Context) error {
@@ -24,7 +24,7 @@ func serve(ctx context.Context) error {
 	}
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(startup, dsn)
+	pool, err := dbpool.Open(startup, dsn, "USER")
 	if err != nil {
 		return err
 	}

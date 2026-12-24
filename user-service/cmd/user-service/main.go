@@ -9,11 +9,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/user-service/internal/repository/migrations"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const serviceName = "user-service"
@@ -49,7 +49,7 @@ func run(ctx context.Context, args []string) error {
 		if dsn == "" {
 			return errors.New("missing USER_DATABASE_URL")
 		}
-		pool, err := pgxpool.New(ctx, dsn)
+		pool, err := dbpool.OpenJob(ctx, dsn, "USER")
 		if err != nil {
 			return err
 		}
