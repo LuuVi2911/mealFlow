@@ -32,17 +32,19 @@ func (q *Queries) AdvanceOrderVersion(ctx context.Context, arg AdvanceOrderVersi
 
 const getCursorWindow = `-- name: GetCursorWindow :one
 SELECT COALESCE((SELECT last_cursor FROM recipient_cursors c WHERE c.recipient_id=$1),0)::bigint AS high_water,
-       COALESCE((SELECT min(cursor) FROM notifications n WHERE n.recipient_id=$1),0)::bigint AS oldest
+       COALESCE((SELECT retention_floor FROM recipient_cursors c WHERE c.recipient_id=$1),0)::bigint AS retention_floor,
+       COALESCE((SELECT min(cursor) FROM notifications n WHERE n.expired_at IS NULL AND n.recipient_id=$1),0)::bigint AS oldest
 `
 
 type GetCursorWindowRow struct {
-	HighWater int64
-	Oldest    int64
+	HighWater      int64
+	RetentionFloor int64
+	Oldest         int64
 }
 
 func (q *Queries) GetCursorWindow(ctx context.Context, recipientID uuid.UUID) (GetCursorWindowRow, error) {
 	row := q.db.QueryRow(ctx, getCursorWindow, recipientID)
 	var i GetCursorWindowRow
-	err := row.Scan(&i.HighWater, &i.Oldest)
+	err := row.Scan(&i.HighWater, &i.RetentionFloor, &i.Oldest)
 	return i, err
 }

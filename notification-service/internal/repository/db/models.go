@@ -9,6 +9,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ExpirableDisplay struct {
+	ID     uuid.UUID
+	ReadAt pgtype.Timestamptz
+}
+
 type Notification struct {
 	ID            uuid.UUID
 	SourceEventID string
@@ -23,6 +28,7 @@ type Notification struct {
 	ReadAt        pgtype.Timestamptz
 	OrderVersion  pgtype.Int8
 	StreamVisible bool
+	ExpiredAt     pgtype.Timestamptz
 }
 
 type NotificationDelivery struct {
@@ -73,8 +79,9 @@ type ProcessedEvent struct {
 }
 
 type RecipientCursor struct {
-	RecipientID uuid.UUID
-	LastCursor  int64
+	RecipientID    uuid.UUID
+	LastCursor     int64
+	RetentionFloor int64
 }
 
 type RecipientOrderVersion struct {

@@ -27,11 +27,11 @@ INSERT INTO outbox_events(event_id,topic,partition_key,aggregate_id,order_id,agg
 VALUES($1,'mealflow.notification.events.v1',$2,$3,$4,$5,0,$6,$7);
 
 -- name: ListNotifications :many
-SELECT * FROM notifications WHERE recipient_id=sqlc.arg(recipient_id) AND cursor>sqlc.arg(after_cursor)
+SELECT * FROM notifications WHERE expired_at IS NULL AND recipient_id=sqlc.arg(recipient_id) AND cursor>sqlc.arg(after_cursor)
 ORDER BY cursor LIMIT sqlc.arg(page_size);
 
 -- name: LockNotification :one
-SELECT * FROM notifications WHERE id=sqlc.arg(id) AND recipient_id=sqlc.arg(recipient_id) FOR UPDATE;
+SELECT * FROM notifications WHERE expired_at IS NULL AND id=sqlc.arg(id) AND recipient_id=sqlc.arg(recipient_id) FOR UPDATE;
 
 -- name: MarkRead :one
 UPDATE notifications SET read_at=sqlc.arg(read_at)

@@ -31,7 +31,7 @@ func (n *Notifications) ReadStream(ctx context.Context, recipient uuid.UUID, aft
 		if after < 0 || after > window.HighWater {
 			return ErrInvalidCursor
 		}
-		if fresh || window.Oldest == 0 && after < window.HighWater || window.Oldest > 0 && after < window.Oldest-1 {
+		if fresh || after < window.RetentionFloor || window.Oldest == 0 && after < window.HighWater || window.Oldest > 0 && after < window.Oldest-1 {
 			batch.Resync = true
 			return nil
 		}
