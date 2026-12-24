@@ -35,6 +35,10 @@ func holdProcess(t *testing.T, dsn string, leader bool) *pgxpool.Pool {
 	pool := open()
 	cfg.MaxConns = archiveLimit
 	archive := open()
+	// Establish a session before testing rollback so a cold dial cannot preempt the transaction.
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
 	rollback := errors.New("force rollback")
 	err = repository.New(pool).WithTransaction(ctx, func(pgx.Tx) error { return rollback })
 	if !errors.Is(err, rollback) || pool.Stat().AcquiredConns() != 0 {
