@@ -9,7 +9,12 @@ import (
 )
 
 func (s *Store) FrozenDeliveryDetails(ctx context.Context, id, ref uuid.UUID) (delivery.Details, error) {
-	row, err := db.New(s.pool).GetFrozenDeliveryDetails(ctx, db.GetFrozenDeliveryDetailsParams{OrderID: id, DeliveryRef: ref})
+	conn, err := s.acquire(ctx)
+	if err != nil {
+		return delivery.Details{}, err
+	}
+	defer conn.Release()
+	row, err := db.New(conn).GetFrozenDeliveryDetails(ctx, db.GetFrozenDeliveryDetailsParams{OrderID: id, DeliveryRef: ref})
 	if err != nil {
 		return delivery.Details{}, err
 	}
