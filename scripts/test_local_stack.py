@@ -8,6 +8,17 @@ from local_stack import ComposeStack, compose_apps
 
 
 class LocalStackTest(unittest.TestCase):
+    def test_local_workflow_has_no_cluster_dependencies(self):
+        root = Path(__file__).resolve().parents[1]
+        retired = ("Tiltfile", "k8s", "scripts/verify-cluster.sh", "scripts/verify_cluster.py",
+                   "scripts/verify-manifests.sh", "scripts/verify_manifests.py")
+        self.assertEqual([name for name in retired if (root / name).exists()], [])
+        for path in [root / "Makefile", root / "README.md", *(root / "scripts").glob("*.py"),
+                     *(root / "scripts").glob("*.sh")]:
+            if path != Path(__file__).resolve():
+                self.assertNotRegex(path.read_text(),
+                                    r"(?i)\b(kubectl|tilt|k8s|kind create|verify[-_](cluster|manifests))\b", str(path))
+
     def test_only_gateway_is_published_and_runtime_is_restricted(self):
         apps = compose_apps("revision", 8080, "/private/fixture")
         self.assertEqual(set(apps), set(MODULES))
