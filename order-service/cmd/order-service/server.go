@@ -26,12 +26,10 @@ func serve(ctx context.Context) error {
 	if dsn == "" {
 		return errors.New("missing ORDER_DATABASE_URL")
 	}
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := orderPoolConfig(startup, dsn)
 	if err != nil {
 		return err
 	}
-	cfg.MaxConns = min(cfg.MaxConns, 8)
-	cfg.MinConns = min(cfg.MinConns, cfg.MaxConns)
 	pool, err := pgxpool.NewWithConfig(startup, cfg)
 	if err != nil {
 		return err
@@ -40,7 +38,7 @@ func serve(ctx context.Context) error {
 	// Archive storage shares Order's database but has its own small pool. A
 	// stalled archive writer cannot hold the business pool's connections.
 	archiveConfig := cfg.Copy()
-	archiveConfig.MaxConns = min(archiveConfig.MaxConns, 2)
+	archiveConfig.MaxConns = min(archiveConfig.MaxConns, archiveLimit)
 	archiveConfig.MinConns = 0
 	archivePool, err := pgxpool.NewWithConfig(startup, archiveConfig)
 	if err != nil {

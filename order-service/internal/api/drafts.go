@@ -16,6 +16,7 @@ import (
 	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/domain"
+	"github.com/LuuVi2911/mealFlow/order-service/internal/repository"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -141,6 +142,8 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any, err 
 	switch {
 	case errors.As(err, &rejected):
 		writeError(w, r, http.StatusUnprocessableEntity, rejected.Code)
+	case errors.Is(err, repository.ErrPoolUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, "ORDER_UNAVAILABLE")
 	case errors.Is(err, domain.ErrQuoteDependency):
 		writeError(w, r, http.StatusServiceUnavailable, "QUOTE_DEPENDENCY_UNAVAILABLE")
 	case errors.Is(err, domain.ErrIdempotencyConflict):
