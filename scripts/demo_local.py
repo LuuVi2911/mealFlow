@@ -68,8 +68,8 @@ def run(args, *, env=None, cwd=ROOT, capture=False, input_text=None, timeout=300
 
 
 class LocalStack:
-    def __init__(self):
-        self.directory = Path(tempfile.mkdtemp(prefix="mealflow-e01-"))
+    def __init__(self, directory=None):
+        self.directory = directory or Path(tempfile.mkdtemp(prefix="mealflow-e01-"))
         self.project = "mealflow-e01-" + uuid.uuid4().hex[:10]
         self.env = private_environment()
         self.processes = {}
@@ -97,6 +97,20 @@ class LocalStack:
             "PAYMENT_ORDER_SERVICE_TOKEN", "ORDER_DELIVERY_SERVICE_TOKEN",
         )}
         self.env_file = self.directory / "fixture.env"
+        if directory is not None:
+            state = directory / "stack.json"
+            if state.exists():
+                saved = json.loads(state.read_text())
+                self.project = saved["project"]
+                self.config = saved["config"]
+                self.addresses = saved["addresses"]
+                self.invitations = saved["invitations"]
+                self.tokens = saved["tokens"]
+                self.base = "http://" + self.addresses["api-gateway"]
+            else:
+                with open(state, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+                    json.dump(dict(project=self.project, config=self.config, addresses=self.addresses,
+                                   invitations=self.invitations, tokens=self.tokens), output)
         self.env_file.write_text("".join(f"{key}={value}\n" for key, value in self.config.items()))
         self.env_file.chmod(0o600)
         self.compose_env = {
@@ -159,18 +173,31 @@ class LocalStack:
             print(f"Building {module}", file=sys.stderr)
             run(["go", "build", "-o", self.directory / module, f"./cmd/{module}"],
                 env={**self.env, "GOWORK": "off"}, cwd=ROOT / module)
+        self.start_infrastructure()
+        for name in STATEFUL:
+            env = {**self.env, name.upper() + "_MIGRATION_DATABASE_URL": self.dsn(name, admin=True)}
+            run([self.directory / f"{name}-service", "migrate"], env=env)
+        self.seed()
+        for name in STATEFUL:
+            self.start_process(f"{name}-service", self.runtime(name))
+        gateway_env = self.gateway_runtime()
+        self.start_process("api-gateway", gateway_env, command=[])
+        for module in MODULES:
+            wait_for(f"{module} readiness", lambda module=module: self.ready(module), timeout=60)
+
+    def start_infrastructure(self):
         run([ROOT / "scripts/generate-local-jwt-keys.sh"],
             env={**jwt_key_environment(self.env), "MEALFLOW_JWT_KEY_DIR": str(self.directory / "keys")})
         run([*self.compose, "config", "--quiet"], env=self.compose_env)
         self.compose_started = True
         run([*self.compose, "--profile", "postgres", "--profile", "kafka",
-             "--profile", "elasticsearch", "up", "-d", "--wait", "--wait-timeout", "300"],
+             "--profile", "elasticsearch", "up", "-d", "--wait", "--wait-timeout", "300",
+             *[name + "-db" for name in STATEFUL], "kafka", "elasticsearch"],
             env=self.compose_env, timeout=360)
         run([ROOT / "scripts/bootstrap-local-db.sh"], env=self.compose_env)
         run([ROOT / "scripts/bootstrap-archive-topics.sh"], env=self.compose_env)
-        for name in STATEFUL:
-            env = {**self.env, name.upper() + "_MIGRATION_DATABASE_URL": self.dsn(name, admin=True)}
-            run([self.directory / f"{name}-service", "migrate"], env=env)
+
+    def seed(self):
         run([self.directory / "user-service", "seed-invitations"], env={
             **self.runtime("user"),
             **{f"USER_{role}_INVITATION_TOKEN": token for role, token in self.invitations.items()},
@@ -181,9 +208,9 @@ class LocalStack:
             **self.runtime("delivery"),
             "DELIVERY_DRIVER_FIXTURE_FILE": str(ROOT / "scripts/fixtures/demo-drivers-v1.json"),
         })
-        for name in STATEFUL:
-            self.start_process(f"{name}-service", self.runtime(name))
-        gateway_env = {
+
+    def gateway_runtime(self):
+        return {
             **self.env, "GATEWAY_HTTP_ADDR": self.addresses["api-gateway"],
             "GATEWAY_JWT_PUBLIC_KEY_FILE": str(self.directory / "keys/user-public.pem"),
             "GATEWAY_TRAFFIC_CONFIG": json.dumps({
@@ -193,9 +220,6 @@ class LocalStack:
             **{f"GATEWAY_{name.upper()}_URL": "http://" + self.addresses[f"{name}-service"]
                for name in STATEFUL if name != "payment"},
         }
-        self.start_process("api-gateway", gateway_env, command=[])
-        for module in MODULES:
-            wait_for(f"{module} readiness", lambda module=module: self.ready(module), timeout=60)
 
     def start_broker_only(self):
         run([*self.compose, "config", "--quiet"], env=self.compose_env)

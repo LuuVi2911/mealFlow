@@ -102,6 +102,33 @@ register a synthetic account through Gateway, and confirm graceful shutdown
 and durable account persistence. The script cleans up its own disposable
 resources and never uses your local `.env` or signing keys.
 
+## Local Docker Compose stack
+
+Build and start all eight services with a private Compose project. The launcher
+uses the existing infrastructure profiles and generates an opt-in `apps` overlay.
+Use the same image tag and directory for subsequent starts.
+
+```bash
+export MEALFLOW_IMAGE_TAG="$(git rev-parse --short HEAD)"
+./scripts/build-images.sh
+python3 -B scripts/local_stack.py start
+python3 -B scripts/local_stack.py check
+python3 -B scripts/local_stack.py stop
+```
+
+The launcher prints the loopback Gateway URL. It waits for the infrastructure,
+bootstraps database roles and Kafka topics, runs migrations and seeds, then
+probes all eight readiness endpoints. Only Gateway publishes an application port.
+The default directory `.local/stack` holds private credentials, JWT keys and the
+project identity. Set `MEALFLOW_STACK_DIR` to another private directory for an
+independent project. Keep the directory with its volumes. Stopping preserves both.
+For host development, continue using the existing Compose infrastructure profiles.
+
+Run `./scripts/verify-local-stack.sh` for the isolated K05 check. It builds and
+verifies the images, runs both delivery timelines with the host demo's traffic
+settings, restarts the stack and checks persisted records. It removes its own
+disposable fixture after verification. Normal startup uses Gateway defaults.
+
 ## Kubernetes development with Tilt
 
 Install Docker, kubectl, kind, Tilt, Python 3 and OpenSSL 3. Start a dedicated
