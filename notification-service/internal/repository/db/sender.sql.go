@@ -40,7 +40,7 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (int64, er
 }
 
 const getNotification = `-- name: GetNotification :one
-SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible FROM notifications WHERE id=$1
+SELECT id, source_event_id, recipient_id, channel, cursor, order_id, source_type, correlation_id, payload, created_at, read_at, order_version, stream_visible, expired_at FROM notifications WHERE id=$1
 `
 
 func (q *Queries) GetNotification(ctx context.Context, id uuid.UUID) (Notification, error) {
@@ -60,6 +60,7 @@ func (q *Queries) GetNotification(ctx context.Context, id uuid.UUID) (Notificati
 		&i.ReadAt,
 		&i.OrderVersion,
 		&i.StreamVisible,
+		&i.ExpiredAt,
 	)
 	return i, err
 }

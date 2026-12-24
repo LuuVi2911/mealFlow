@@ -5,4 +5,5 @@ WHERE recipient_order_versions.last_version<EXCLUDED.last_version RETURNING last
 
 -- name: GetCursorWindow :one
 SELECT COALESCE((SELECT last_cursor FROM recipient_cursors c WHERE c.recipient_id=sqlc.arg(recipient_id)),0)::bigint AS high_water,
-       COALESCE((SELECT min(cursor) FROM notifications n WHERE n.recipient_id=sqlc.arg(recipient_id)),0)::bigint AS oldest;
+       COALESCE((SELECT retention_floor FROM recipient_cursors c WHERE c.recipient_id=sqlc.arg(recipient_id)),0)::bigint AS retention_floor,
+       COALESCE((SELECT min(cursor) FROM notifications n WHERE n.expired_at IS NULL AND n.recipient_id=sqlc.arg(recipient_id)),0)::bigint AS oldest;
