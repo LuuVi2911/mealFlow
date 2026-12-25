@@ -11,6 +11,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const advanceDriverVersion = `-- name: AdvanceDriverVersion :one
+INSERT INTO recipient_driver_versions(recipient_id,last_version) VALUES($1,$2)
+ON CONFLICT(recipient_id) DO UPDATE SET last_version=EXCLUDED.last_version
+WHERE recipient_driver_versions.last_version<EXCLUDED.last_version RETURNING last_version
+`
+
+type AdvanceDriverVersionParams struct {
+	RecipientID uuid.UUID
+	LastVersion int64
+}
+
+func (q *Queries) AdvanceDriverVersion(ctx context.Context, arg AdvanceDriverVersionParams) (int64, error) {
+	row := q.db.QueryRow(ctx, advanceDriverVersion, arg.RecipientID, arg.LastVersion)
+	var last_version int64
+	err := row.Scan(&last_version)
+	return last_version, err
+}
+
 const advanceOrderVersion = `-- name: AdvanceOrderVersion :one
 INSERT INTO recipient_order_versions(recipient_id,order_id,last_version) VALUES($1,$2,$3)
 ON CONFLICT(recipient_id,order_id) DO UPDATE SET last_version=EXCLUDED.last_version

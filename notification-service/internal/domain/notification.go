@@ -17,7 +17,8 @@ var ErrNotificationNotFound = errors.New("notification not found")
 type NotificationView struct {
 	ID            uuid.UUID       `json:"id"`
 	SourceEventID string          `json:"sourceEventId"`
-	OrderID       uuid.UUID       `json:"orderId"`
+	OrderID       uuid.UUID       `json:"orderId,omitzero"`
+	DriverVersion int64           `json:"version,omitempty"`
 	Type          string          `json:"type"`
 	Channel       string          `json:"channel"`
 	StreamVisible bool            `json:"-"`
@@ -29,7 +30,7 @@ type NotificationView struct {
 
 func NotificationSource(kind string) bool {
 	switch kind {
-	case "order.progress-updated", "restaurant.ticket-created", "delivery.offer-created":
+	case "order.progress-updated", "restaurant.ticket-created", "delivery.offer-created", "delivery.driver-status-changed":
 		return true
 	default:
 		return false
@@ -61,6 +62,14 @@ func Recipient(event events.Envelope) (uuid.UUID, bool) {
 			return uuid.Nil, false
 		}
 		recipient = p.OwnerUserID
+	case "delivery.driver-status-changed":
+		var p struct {
+			DriverID uuid.UUID `json:"driverId"`
+		}
+		if json.Unmarshal(event.Payload, &p) != nil || event.AggregateID != p.DriverID.String() || event.OrderID != "" {
+			return uuid.Nil, false
+		}
+		recipient = p.DriverID
 	case "delivery.offer-created":
 		var p struct {
 			DriverID  uuid.UUID `json:"driverId"`
@@ -90,6 +99,10 @@ func (n NotificationView) StreamData() (json.RawMessage, error) {
 	delete(fields, "customerId")
 	delete(fields, "ownerUserId")
 	delete(fields, "driverId")
+	if n.Type == "delivery.driver-status-changed" {
+		fields["version"] = n.DriverVersion
+		return json.Marshal(fields)
+	}
 	fields["orderId"] = n.OrderID
 	if n.Type == "order.progress-updated" {
 		fields["status"] = fields["orderStatus"]
