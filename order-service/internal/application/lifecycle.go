@@ -390,6 +390,9 @@ func (w *Workflow) applyLifecycle(ctx context.Context, q *db.Queries, row db.Ord
 			return WorkflowOutcome{}, err
 		}
 	}
+	if err := advanceSaga(ctx, q, row.ID, transition.Kind, event.EventID, at); err != nil {
+		return WorkflowOutcome{}, err
+	}
 	if err := appendLifecycleEvents(ctx, q, applied, event.EventID, transition.Reason, at); err != nil {
 		return WorkflowOutcome{}, err
 	}
@@ -433,6 +436,36 @@ func appendLifecycleEvents(ctx context.Context, q *db.Queries, applied repositor
 		if err := AppendOutbox(ctx, q, state, at, cause, int32(ordinal), kind, payload); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func advanceSaga(ctx context.Context, q *db.Queries, order uuid.UUID, kind domain.Trigger, eventID string, at time.Time) error {
+	resolution := repository.NullableText(eventID)
+	var step string
+	switch kind {
+	case domain.RestaurantAccepted, domain.RestaurantRejectedFact:
+		step = "TICKET"
+	case domain.PreparationStarted:
+		step = "PREPARATION"
+	case domain.FoodReady:
+		step = "READINESS"
+	case domain.DriverAssigned:
+		step = "DISPATCH"
+	case domain.PickedUpFact:
+		step = "PICKUP"
+	case domain.TicketCancelled:
+		step = "CANCELLATION"
+	case domain.DeliveryFailedFact:
+		return q.EndFailedSagaSteps(ctx, db.EndFailedSagaStepsParams{OrderID: order, ResolutionEventID: resolution})
+	default:
+		return nil
+	}
+	if err := q.ResolveSagaStep(ctx, db.ResolveSagaStepParams{OrderID: order, Step: step, ResolutionEventID: resolution}); err != nil {
+		return err
+	}
+	if kind == domain.RestaurantAccepted {
+		return q.OpenKitchenStages(ctx, db.OpenKitchenStagesParams{OrderID: order, NextCheckAt: repository.Timestamp(at.Add(30 * time.Second))})
 	}
 	return nil
 }

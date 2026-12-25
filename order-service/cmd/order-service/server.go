@@ -125,7 +125,8 @@ func serve(ctx context.Context) error {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 7)
+	workersDone := make(chan error, 8)
+	go func() { workersDone <- application.NewSagaWorker(drafts, inbox, quoteClient).Run(workerCtx) }()
 	go func() { workersDone <- reconciler.Run(workerCtx, 250*time.Millisecond) }()
 	go func() {
 		workersDone <- messaging.RunWorkflow(workerCtx, strings.Split(brokers, ","), []string{events.PaymentTopic, events.RestaurantTopic, events.DeliveryTopic}, inbox.Consume)
@@ -140,7 +141,7 @@ func serve(ctx context.Context) error {
 	}()
 	defer func() {
 		stopWorkers()
-		for range 7 {
+		for range 8 {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}
