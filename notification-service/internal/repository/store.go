@@ -26,7 +26,7 @@ func (s *Store) WithSnapshot(ctx context.Context, apply func(*db.Queries) error)
 }
 
 func (s *Store) Ready(ctx context.Context) error {
-	return dbpool.Ready(ctx, s.pool, "SELECT 1 FROM recipient_cursors,recipient_order_versions,notifications,notification_deliveries,simulated_send_receipts,processed_events,notification_diagnostics,outbox_events WHERE false")
+	return dbpool.Ready(ctx, s.pool, "SELECT 1 FROM recipient_cursors,recipient_order_versions,recipient_driver_versions,notifications,notification_deliveries,simulated_send_receipts,processed_events,notification_diagnostics,outbox_events WHERE false")
 }
 
 func Timestamp(at time.Time) pgtype.Timestamptz {

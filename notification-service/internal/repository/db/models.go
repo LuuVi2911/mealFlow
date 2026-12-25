@@ -20,7 +20,7 @@ type Notification struct {
 	RecipientID   uuid.UUID
 	Channel       string
 	Cursor        int64
-	OrderID       uuid.UUID
+	OrderID       pgtype.UUID
 	SourceType    string
 	CorrelationID string
 	Payload       []byte
@@ -29,6 +29,7 @@ type Notification struct {
 	OrderVersion  pgtype.Int8
 	StreamVisible bool
 	ExpiredAt     pgtype.Timestamptz
+	DriverVersion pgtype.Int8
 }
 
 type NotificationDelivery struct {
@@ -93,6 +94,11 @@ type RecipientCursor struct {
 	RecipientID    uuid.UUID
 	LastCursor     int64
 	RetentionFloor int64
+}
+
+type RecipientDriverVersion struct {
+	RecipientID uuid.UUID
+	LastVersion int64
 }
 
 type RecipientOrderVersion struct {

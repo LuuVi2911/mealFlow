@@ -76,10 +76,27 @@ func (n *Notifications) Consume(ctx context.Context, record domain.BrokerRecord)
 }
 
 func (n *Notifications) create(ctx context.Context, q *db.Queries, event events.Envelope) error {
-	orderID, err := uuid.Parse(event.OrderID)
 	recipient, valid := domain.Recipient(event)
-	if err != nil || orderID == uuid.Nil || !valid {
+	if !valid {
 		return decisionResult("INVALID_NOTIFICATION_SOURCE")
+	}
+	var orderID uuid.UUID
+	var driverVersion pgtype.Int8
+	if event.EventType == "delivery.driver-status-changed" {
+		_, err := q.AdvanceDriverVersion(ctx, db.AdvanceDriverVersionParams{RecipientID: recipient, LastVersion: event.AggregateVersion})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		driverVersion = pgtype.Int8{Int64: event.AggregateVersion, Valid: true}
+	} else {
+		var err error
+		orderID, err = uuid.Parse(event.OrderID)
+		if err != nil || orderID == uuid.Nil {
+			return decisionResult("INVALID_NOTIFICATION_SOURCE")
+		}
 	}
 	cursor, err := q.AllocateCursor(ctx, recipient)
 	if err != nil {
@@ -100,9 +117,12 @@ func (n *Notifications) create(ctx context.Context, q *db.Queries, event events.
 	if err != nil {
 		return err
 	}
-	row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: orderID, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now), OrderVersion: orderVersion, StreamVisible: streamVisible})
+	row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: pgtype.UUID{Bytes: orderID, Valid: orderID != uuid.Nil}, DriverVersion: driverVersion, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now), OrderVersion: orderVersion, StreamVisible: streamVisible})
 	if err != nil {
 		return err
+	}
+	if driverVersion.Valid {
+		return nil
 	}
 	if err := q.InsertDeliveryJob(ctx, db.InsertDeliveryJobParams{ID: uuid.New(), NotificationID: row.ID, NextAttemptAt: repository.Timestamp(now)}); err != nil {
 		return err
@@ -116,14 +136,14 @@ func appendNotificationEvent(ctx context.Context, q *db.Queries, row db.Notifica
 		return err
 	}
 	id := uuid.New()
-	raw, err := json.Marshal(events.Envelope{EventID: id.String(), EventType: kind, EventVersion: 1, OccurredAt: now.UTC(), Producer: "notification-service", AggregateID: row.ID.String(), AggregateVersion: version, OrderID: row.OrderID.String(), PartitionKey: row.OrderID.String(), CorrelationID: row.CorrelationID, CausationID: row.SourceEventID, Payload: payload})
+	raw, err := json.Marshal(events.Envelope{EventID: id.String(), EventType: kind, EventVersion: 1, OccurredAt: now.UTC(), Producer: "notification-service", AggregateID: row.ID.String(), AggregateVersion: version, OrderID: uuid.UUID(row.OrderID.Bytes).String(), PartitionKey: uuid.UUID(row.OrderID.Bytes).String(), CorrelationID: row.CorrelationID, CausationID: row.SourceEventID, Payload: payload})
 	if err != nil {
 		return err
 	}
 	if _, _, err := events.Decode(raw); err != nil {
 		return err
 	}
-	return q.InsertOutbox(ctx, db.InsertOutboxParams{EventID: id, PartitionKey: row.OrderID.String(), AggregateID: row.ID, OrderID: row.OrderID, AggregateVersion: version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
+	return q.InsertOutbox(ctx, db.InsertOutboxParams{EventID: id, PartitionKey: uuid.UUID(row.OrderID.Bytes).String(), AggregateID: row.ID, OrderID: uuid.UUID(row.OrderID.Bytes), AggregateVersion: version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
 }
 
 func (n *Notifications) List(ctx context.Context, recipient uuid.UUID, after int64, limit int32) ([]domain.NotificationView, error) {
@@ -168,7 +188,7 @@ func (n *Notifications) MarkRead(ctx context.Context, recipient, id uuid.UUID) (
 }
 
 func view(row db.Notification) domain.NotificationView {
-	result := domain.NotificationView{ID: row.ID, SourceEventID: row.SourceEventID, OrderID: row.OrderID, Type: row.SourceType, Channel: row.Channel, Cursor: row.Cursor, Payload: row.Payload, CreatedAt: row.CreatedAt.Time.UTC(), StreamVisible: row.StreamVisible}
+	result := domain.NotificationView{ID: row.ID, SourceEventID: row.SourceEventID, OrderID: uuid.UUID(row.OrderID.Bytes), DriverVersion: row.DriverVersion.Int64, Type: row.SourceType, Channel: row.Channel, Cursor: row.Cursor, Payload: row.Payload, CreatedAt: row.CreatedAt.Time.UTC(), StreamVisible: row.StreamVisible}
 	if row.ReadAt.Valid {
 		at := row.ReadAt.Time.UTC()
 		result.ReadAt = &at
