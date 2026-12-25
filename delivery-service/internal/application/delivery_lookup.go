@@ -11,6 +11,7 @@ import (
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/repository/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var ErrRecoveryMismatch = errors.New("unverified delivery request identity")
@@ -60,7 +61,7 @@ func (i *Intake) Lookup(ctx context.Context, order uuid.UUID, request string) (r
 			result.State = recovery.Applied
 			return nil
 		}
-		outcomes, err := q.DeliveryOutcomes(ctx, db.DeliveryOutcomesParams{OrderID: order, AggregateID: delivery.ID})
+		outcomes, err := q.DeliveryOutcomes(ctx, db.DeliveryOutcomesParams{OrderID: pgtype.UUID{Bytes: order, Valid: true}, AggregateID: delivery.ID})
 		if err != nil {
 			return err
 		}

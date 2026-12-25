@@ -71,7 +71,12 @@ func (h driverHandler) set(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	result, err := h.availability.Set(r.Context(), id, body.Status)
+	cause := w.Header().Get("X-Request-ID")
+	correlation := r.Header.Get("X-Correlation-ID")
+	if !validRequestID(correlation) {
+		correlation = cause
+	}
+	result, err := h.availability.SetFromCommand(r.Context(), id, body.Status, correlation, cause)
 	h.respond(w, result, err)
 }
 

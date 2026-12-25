@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 && ( $1 == X02 || $1 == X03 ) ]] || { echo "Usage: $0 X02|X03" >&2; exit 2; }
+[[ $# == 1 && ( $1 == X02 || $1 == X03 || $1 == X04 ) ]] || { echo "Usage: $0 X02|X03|X04" >&2; exit 2; }
 unset MEALFLOW_TEST_KAFKA_BROKERS
 export GOWORK=off
-if [[ $1 == X03 ]]; then
+if [[ $1 != X02 ]]; then
     check() {
         local output
         output=$(cd "$1" && go test -count=1 -v -run "^$3$" "$2" 2>&1) || {
@@ -15,6 +15,17 @@ if [[ $1 == X03 ]]; then
         grep -q "^--- PASS: $3 " <<< "$output"
         if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
     }
+    if [[ $1 == X04 ]]; then
+        check contracts ./events/v1 TestEventFixtures
+        check api-gateway ./internal/api TestGatewayPolicy
+        check delivery-service ./cmd/delivery-service TestDeliveryIntake
+        check delivery-service ./internal/application TestDispatchContention
+        check delivery-service ./internal/application TestOfferConsentAndExpiry
+        check delivery-service ./internal/application TestDriverFulfilment
+        check notification-service ./internal/application TestDriverStatusStream
+        check notification-service ./internal/application TestRetentionReplay
+        exec python3 -B scripts/verify_driver_stream.py
+    fi
     check restaurant-service ./internal/api TestKitchenRecoveryLookup
     check delivery-service ./cmd/delivery-service TestDeliveryRecoveryLookup
     check order-service ./internal/repository TestSagaMigration

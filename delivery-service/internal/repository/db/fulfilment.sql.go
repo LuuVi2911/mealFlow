@@ -231,9 +231,9 @@ func (q *Queries) LockStalledDelivery(ctx context.Context, cutoff pgtype.Timesta
 	return i, err
 }
 
-const releaseAssignedDriver = `-- name: ReleaseAssignedDriver :execrows
+const releaseAssignedDriver = `-- name: ReleaseAssignedDriver :one
 UPDATE driver_availability SET status='AVAILABLE',version=version+1,available_since=$1,updated_at=$1
-WHERE driver_id=$2 AND status='BUSY' AND current_offer_id IS NULL
+WHERE driver_id=$2 AND status='BUSY' AND current_offer_id IS NULL RETURNING driver_id, zone_id, status, version, available_since, updated_at, current_offer_id
 `
 
 type ReleaseAssignedDriverParams struct {
@@ -241,12 +241,19 @@ type ReleaseAssignedDriverParams struct {
 	DriverID uuid.UUID
 }
 
-func (q *Queries) ReleaseAssignedDriver(ctx context.Context, arg ReleaseAssignedDriverParams) (int64, error) {
-	result, err := q.db.Exec(ctx, releaseAssignedDriver, arg.NowAt, arg.DriverID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ReleaseAssignedDriver(ctx context.Context, arg ReleaseAssignedDriverParams) (DriverAvailability, error) {
+	row := q.db.QueryRow(ctx, releaseAssignedDriver, arg.NowAt, arg.DriverID)
+	var i DriverAvailability
+	err := row.Scan(
+		&i.DriverID,
+		&i.ZoneID,
+		&i.Status,
+		&i.Version,
+		&i.AvailableSince,
+		&i.UpdatedAt,
+		&i.CurrentOfferID,
+	)
+	return i, err
 }
 
 const releaseAssignment = `-- name: ReleaseAssignment :execrows

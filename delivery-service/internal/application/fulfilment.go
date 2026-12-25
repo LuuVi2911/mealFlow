@@ -174,12 +174,16 @@ func releaseFulfilment(ctx context.Context, q *db.Queries, delivery db.Delivery,
 	if count != 1 {
 		return domain.ErrDeliveryConflict
 	}
-	count, err = q.ReleaseAssignedDriver(ctx, db.ReleaseAssignedDriverParams{DriverID: assignment.DriverID, NowAt: timestamp})
+	released, err := q.ReleaseAssignedDriver(ctx, db.ReleaseAssignedDriverParams{DriverID: assignment.DriverID, NowAt: timestamp})
 	if err != nil {
 		return err
 	}
-	if count != 1 {
-		return domain.ErrDeliveryConflict
+	cause, err := q.GetDeliveryEventID(ctx, db.GetDeliveryEventIDParams{AggregateID: delivery.ID, AggregateVersion: delivery.Version + 1})
+	if err != nil {
+		return err
+	}
+	if err := appendDriverStatus(ctx, q, released, delivery.CorrelationID, cause.String()); err != nil {
+		return err
 	}
 	if next == "FAILED" && delivery.Status != "DRIVER_ASSIGNED" {
 		return q.InsertReview(ctx, db.InsertReviewParams{AssignmentID: assignment.ID, DeliveryID: delivery.ID, Stage: delivery.Status, Reason: reason, CreatedAt: timestamp})

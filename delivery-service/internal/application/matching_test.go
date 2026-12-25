@@ -136,13 +136,13 @@ func TestDispatchContention(t *testing.T) {
 	if err := database.Runtime.QueryRow(ctx, `SELECT (SELECT count(*) FROM driver_availability WHERE driver_id=$1 AND status='OFFERED' AND current_offer_id=$2),(SELECT count(*) FROM driver_availability WHERE driver_id=$3 AND status='AVAILABLE'),(SELECT count(*) FROM delivery_offers),(SELECT count(*) FROM deliveries WHERE status='WAITING_FOR_DRIVER' AND version=1),(SELECT count(*) FROM outbox_events)`, a, offer, b).Scan(&offered, &idle, &offers, &waiting, &outbox); err != nil {
 		t.Fatal(err)
 	}
-	if driver != a || offered != 1 || idle != 1 || offers != 1 || waiting != 2 || outbox != 1 || !reserved.Equal(now) || !expiry.Equal(created.Add(5*time.Minute)) || round != 1 {
+	if driver != a || offered != 1 || idle != 1 || offers != 1 || waiting != 2 || outbox != 4 || !reserved.Equal(now) || !expiry.Equal(created.Add(5*time.Minute)) || round != 1 {
 		t.Fatalf("contention effects driver=%s offered=%d idle=%d offers=%d waiting=%d outbox=%d expiry=%s round=%d", driver, offered, idle, offers, waiting, outbox, expiry, round)
 	}
 	t.Logf("dispatch delivery=%s driver=%s offer=%s round=%d pending_offers=%d idle_drivers=%d waiting_deliveries=%d outbox=%d",
 		delivery, driver, offer, round, offered, idle, waiting, outbox)
 	verifyOfferPublished(t, ctx, database, offer, a, expiry)
-	t.Log("locked driver deferred without failure; two independent delivery locks competed for A, one pending offer and outbox, B idle, both deliveries waiting, deadline capped")
+	t.Log("locked driver deferred without failure; two independent delivery locks competed for A, one pending offer, three availability snapshots, B idle, both deliveries waiting, deadline capped")
 }
 
 func verifyOfferPublished(t *testing.T, ctx context.Context, database *testutil.Database, offer, driver uuid.UUID, expiry time.Time) {
@@ -169,17 +169,34 @@ func verifyOfferPublished(t *testing.T, ctx context.Context, database *testutil.
 	defer consumer.Close()
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	fetch := consumer.PollFetches(fetchCtx)
-	if err := fetch.Err(); err != nil {
-		t.Fatal(err)
+	var envelope events.Envelope
+	var offerKey string
+	versions := make(map[string]int64)
+	seen := make(map[string]bool)
+	for len(seen) < 4 {
+		fetch := consumer.PollFetches(fetchCtx)
+		if err := fetch.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range fetch.Records() {
+			event, _, err := events.Decode(record.Value)
+			if err != nil || seen[event.EventID] || string(record.Key) != event.PartitionKey {
+				t.Fatalf("invalid or duplicate published event: %v", err)
+			}
+			seen[event.EventID] = true
+			if event.EventType == "delivery.driver-status-changed" {
+				if event.AggregateVersion <= versions[event.AggregateID] {
+					t.Fatal("driver versions out of order")
+				}
+				versions[event.AggregateID] = event.AggregateVersion
+			} else {
+				envelope = event
+				offerKey = string(record.Key)
+			}
+		}
 	}
-	records := fetch.Records()
-	if len(records) != 1 {
-		t.Fatalf("got %d published records", len(records))
-	}
-	envelope, _, err := events.Decode(records[0].Value)
-	if err != nil {
-		t.Fatal(err)
+	if len(versions) != 2 || versions[driver.String()] != 3 {
+		t.Fatalf("wrong driver status versions %v", versions)
 	}
 	var payload struct {
 		OfferID, DriverID           uuid.UUID
@@ -193,7 +210,7 @@ func verifyOfferPublished(t *testing.T, ctx context.Context, database *testutil.
 	if err := database.Runtime.QueryRow(ctx, "SELECT order_id::text FROM outbox_events WHERE aggregate_id=$1", offer).Scan(&expectedOrder); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.EventType != "delivery.offer-created" || envelope.AggregateID != offer.String() || envelope.AggregateVersion != 1 || envelope.OrderID != expectedOrder || string(records[0].Key) != expectedOrder || payload.OfferID != offer || payload.DriverID != driver || payload.PickupZone != "A" || payload.DestinationZone != "B" || !payload.ExpiresAt.Equal(expiry) {
+	if envelope.EventType != "delivery.offer-created" || envelope.AggregateID != offer.String() || envelope.AggregateVersion != 1 || envelope.OrderID != expectedOrder || offerKey != expectedOrder || payload.OfferID != offer || payload.DriverID != driver || payload.PickupZone != "A" || payload.DestinationZone != "B" || !payload.ExpiresAt.Equal(expiry) {
 		t.Fatalf("wrong offer notification: %+v %+v", envelope, payload)
 	}
 }

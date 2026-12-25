@@ -364,7 +364,7 @@ func verifyConsentEvents(t *testing.T, ctx context.Context, database *testutil.D
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(record.Key) != event.OrderID || seen[event.EventID] {
+			if string(record.Key) != event.PartitionKey || seen[event.EventID] {
 				t.Fatal("wrong key or duplicate published event")
 			}
 			seen[event.EventID] = true

@@ -156,6 +156,13 @@ func closeOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, availa
 	if err != nil {
 		return db.DriverAvailability{}, err
 	}
+	cause, err := q.GetOfferEventID(ctx, offer.ID)
+	if err != nil {
+		return db.DriverAvailability{}, err
+	}
+	if err := appendDriverStatus(ctx, q, updated, delivery.CorrelationID, cause.String()); err != nil {
+		return db.DriverAvailability{}, err
+	}
 	if driverStatus != domain.Busy {
 		err = q.ScheduleMatch(ctx, db.ScheduleMatchParams{NextMatchAt: repository.Timestamp(now), RoundNo: delivery.RoundNo, DeliveryID: delivery.ID})
 	}
@@ -201,7 +208,7 @@ func transitionDelivery(ctx context.Context, q *db.Queries, delivery db.Delivery
 	if _, _, err := events.Decode(raw); err != nil {
 		return err
 	}
-	return q.InsertDeliveryEvent(ctx, db.InsertDeliveryEventParams{EventID: eventID, PartitionKey: updated.OrderID.String(), AggregateID: updated.ID, OrderID: updated.OrderID, AggregateVersion: updated.Version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
+	return q.InsertDeliveryEvent(ctx, db.InsertDeliveryEventParams{EventID: eventID, PartitionKey: updated.OrderID.String(), AggregateID: updated.ID, OrderID: pgtype.UUID{Bytes: updated.OrderID, Valid: true}, AggregateVersion: updated.Version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
 }
 
 func expireReservation(ctx context.Context, q *db.Queries, delivery db.Delivery, availability db.DriverAvailability, offer *db.DeliveryOffer, now time.Time) error {

@@ -352,7 +352,7 @@ func verifyFulfilmentEvents(t *testing.T, ctx context.Context, database *testuti
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(record.Key) != event.OrderID || seen[event.EventID] || bytes.Contains(record.Value, []byte("synthetic blue door")) || bytes.Contains(record.Value, []byte("HOME_02")) {
+			if string(record.Key) != event.PartitionKey || seen[event.EventID] || bytes.Contains(record.Value, []byte("synthetic blue door")) || bytes.Contains(record.Value, []byte("HOME_02")) {
 				t.Fatal("wrong key, duplicate event or private delivery details in event")
 			}
 			seen[event.EventID] = true

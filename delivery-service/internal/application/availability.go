@@ -2,9 +2,11 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
+	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/repository"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/repository/db"
@@ -69,11 +71,16 @@ func (a *Availability) Get(ctx context.Context, id uuid.UUID) (domain.DriverView
 }
 
 func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus) (domain.DriverView, error) {
+	idempotentCause := uuid.NewString()
+	return a.SetFromCommand(ctx, id, status, idempotentCause, idempotentCause)
+}
+
+func (a *Availability) SetFromCommand(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus, correlation, cause string) (domain.DriverView, error) {
 	if !status.DriverRequested() {
 		return domain.DriverView{}, domain.ErrInvalidAvailability
 	}
 	for ctx.Err() == nil {
-		result, err := a.set(ctx, id, status)
+		result, err := a.set(ctx, id, status, correlation, cause)
 		if !errors.Is(err, errReservationChanged) {
 			return result, err
 		}
@@ -81,7 +88,7 @@ func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.Avai
 	return domain.DriverView{}, ctx.Err()
 }
 
-func (a *Availability) set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus) (domain.DriverView, error) {
+func (a *Availability) set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus, correlation, cause string) (domain.DriverView, error) {
 	var result domain.DriverView
 	err := a.store.WithTx(ctx, func(q *db.Queries) error {
 		// Resolve the reservation without locking the driver first. Offline while
@@ -131,7 +138,7 @@ func (a *Availability) set(ctx context.Context, id uuid.UUID, status domain.Avai
 			return err
 		}
 		result = driverView(row)
-		return nil
+		return appendDriverStatus(ctx, q, row, correlation, cause)
 	})
 	return result, err
 }
@@ -179,4 +186,28 @@ func driverView(row db.DriverAvailability) domain.DriverView {
 		result.AvailableSince = &since
 	}
 	return result
+}
+
+func appendDriverStatus(ctx context.Context, q *db.Queries, row db.DriverAvailability, correlation, cause string) error {
+	id := uuid.New()
+	payload, err := json.Marshal(map[string]any{"driverId": row.DriverID, "status": row.Status})
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(events.Envelope{
+		EventID: id.String(), EventType: "delivery.driver-status-changed", EventVersion: 1,
+		OccurredAt: row.UpdatedAt.Time.UTC(), Producer: "delivery-service", AggregateID: row.DriverID.String(),
+		AggregateVersion: row.Version, PartitionKey: row.DriverID.String(), CorrelationID: correlation,
+		CausationID: cause, Payload: payload,
+	})
+	if err != nil {
+		return err
+	}
+	if _, _, err := events.Decode(raw); err != nil {
+		return err
+	}
+	return q.InsertDriverStatus(ctx, db.InsertDriverStatusParams{
+		EventID: id, PartitionKey: row.DriverID.String(), AggregateID: row.DriverID,
+		AggregateVersion: row.Version, EventBytes: raw, CreatedAt: row.UpdatedAt,
+	})
 }
