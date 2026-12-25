@@ -95,6 +95,9 @@ func (s *Store) Apply(ctx context.Context, raw []byte) error {
 			}
 			return nil
 		}
+		if _, err := tx.Exec(ctx, "UPDATE order_views SET seen_version=greatest(seen_version,$2) WHERE order_id=$1", order, event.AggregateVersion); err != nil {
+			return err
+		}
 		if event.AggregateVersion-1 != version {
 			return nil
 		}

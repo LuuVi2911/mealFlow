@@ -91,6 +91,19 @@ func TestDraftCreationReplay(t *testing.T) {
 	if err := json.Unmarshal(first, &saved); err != nil || saved.OrderID == uuid.Nil || !saved.ExpiresAt.Equal(now.Add(5*time.Minute)) {
 		t.Fatalf("invalid draft response: %v", err)
 	}
+	id := saved.OrderID.String()
+	for _, tc := range []struct {
+		path, token string
+		want        int
+	}{
+		{"/orders?minVersion=1", tokens.Valid, 400},
+		{"/orders?orderId=" + id + "&minVersion=1", tokens.Valid, 200},
+		{"/orders?orderId=" + id + "&minVersion=2", tokens.Valid, 503},
+		{"/orders?orderId=" + id + "&minVersion=2", other, 404},
+		{"/orders/" + id + "/history?orderId=" + id + "&minVersion=2", tokens.Valid, 503},
+	} {
+		request(t, gateway, "GET", tc.path, tc.token, nil, tc.want, nil)
+	}
 	now = now.Add(5 * time.Minute)
 	if !bytes.Equal(first, send(tokens.Valid, bytes.ReplaceAll(body, []byte(`,"optionIds":[]`), nil), 201, key)) {
 		t.Fatal("normalized replay changed the original response")

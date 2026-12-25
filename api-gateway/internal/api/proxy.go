@@ -55,6 +55,12 @@ func isTimeout(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout())
 }
 
+func validUpstream(target *url.URL) bool {
+	return target != nil && (target.Scheme == "http" || target.Scheme == "https") &&
+		target.Hostname() != "" && target.User == nil && (target.Path == "" || target.Path == "/") &&
+		target.RawQuery == "" && target.Fragment == "" && target.Opaque == ""
+}
+
 func newProxy(service Service, target *url.URL, transport http.RoundTripper, stream bool) *httputil.ReverseProxy {
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
@@ -62,6 +68,7 @@ func newProxy(service Service, target *url.URL, transport http.RoundTripper, str
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(target)
 			stripIdentity(request.Out.Header)
+			request.Out.Header.Del(orderQueryFreshHeader)
 			request.SetXForwarded()
 			identity := info(request.In)
 			if identity.clientIP != "unknown" {

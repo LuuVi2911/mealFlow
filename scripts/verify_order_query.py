@@ -13,7 +13,7 @@ from verify_maintenance import sql as query_sql
 MODULE = "order-query-service"
 
 
-def verify(stack):
+def verify(stack, cutover=None):
     tokens, _ = register_accounts(stack)
     customer = tokens["customer"]
     _, existing = request(stack.base, "POST", "/orders", token=customer, body={}, expected=(201,))
@@ -49,6 +49,8 @@ def verify(stack):
 
     stack.stop_process("order-service")
     command["ORDER_DATABASE_URL"] += "&options=" + quote("-c mealflow.publish_order_views=on")
+    if cutover:
+        command["ORDER_QUERY_SERVICE_TOKEN"] = secrets.token_urlsafe(32)
     stack.start_process("order-service", command)
     wait_for("publishing Command readiness", lambda: stack.ready("order-service"))
 
@@ -113,6 +115,8 @@ def verify(stack):
     request(query, "GET", history_path, token=login["accessToken"], expected=(404,))
     require(request(query, "GET", "/orders", token=login["accessToken"])[1]["orders"] == [],
             "shadow list exposed another customer")
+    if cutover:
+        return cutover(stack, migration, env, command, query, customer, login["accessToken"], order_path)
     return {"acceptance": "X07-AC1", "historyRows": len(final_snapshot.splitlines()),
             "boundary": offsets.splitlines(), "differences": 0}
 

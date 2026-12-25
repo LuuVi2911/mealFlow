@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/repository/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -91,4 +92,19 @@ func (s *OutboxSession) Close(ctx context.Context) error {
 		return fmt.Errorf("close outbox session: %w", err)
 	}
 	return nil
+}
+
+// ViewPublicationReady distinguishes a drained view outbox from disabled publication.
+func (s *Store) ViewPublicationReady(ctx context.Context) (bool, error) {
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	var current bool
+	err = conn.QueryRow(ctx, `SELECT
+		coalesce(current_setting('mealflow.publish_order_views',true)='on', false)
+		AND NOT pg_is_in_recovery()
+		AND NOT EXISTS (SELECT 1 FROM outbox_events WHERE published_at IS NULL AND ordinal=2147483647)`).Scan(&current)
+	return current, err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -76,7 +77,14 @@ func serve(ctx context.Context) error {
 			traffic.TrustedProxies = append(traffic.TrustedProxies, prefix)
 		}
 	}
-	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: upstreams, Traffic: &traffic})
+	var orderQuery *url.URL
+	if value := os.Getenv("GATEWAY_ORDER_QUERY_URL"); value != "" {
+		orderQuery, err = url.Parse(value)
+		if err != nil {
+			return fmt.Errorf("invalid Order Query URL: %w", err)
+		}
+	}
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: upstreams, Traffic: &traffic, OrderQuery: orderQuery})
 	if err != nil {
 		return err
 	}

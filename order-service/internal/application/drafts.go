@@ -473,3 +473,17 @@ func saveDraftData(ctx context.Context, q *db.Queries, id uuid.UUID, data domain
 	}
 	return q.SaveDraftDelivery(ctx, db.SaveDraftDeliveryParams{OrderID: id, Method: repository.NullableText(data.Delivery.Method), DestinationID: repository.NullableText(data.Delivery.DestinationID), Instructions: data.Delivery.Instructions})
 }
+
+// ReadVersion checks ownership on the primary before disclosing a version.
+func (s *Drafts) ReadVersion(ctx context.Context, customerID, id uuid.UUID) (int64, error) {
+	var version int64
+	err := s.store.ReadSnapshot(ctx, func(q *db.Queries) error {
+		row, err := q.GetOwnedOrder(ctx, db.GetOwnedOrderParams{ID: id, CustomerID: customerID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrOrderNotFound
+		}
+		version = row.Version
+		return err
+	})
+	return version, err
+}

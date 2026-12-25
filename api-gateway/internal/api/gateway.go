@@ -26,6 +26,7 @@ import (
 type Config struct {
 	Verifier               *auth.Verifier
 	Upstreams              map[Service]*url.URL
+	OrderQuery             *url.URL
 	RequestTimeout         time.Duration
 	StreamHandshakeTimeout time.Duration
 	MaxBodyBytes           int64
@@ -38,6 +39,8 @@ type Gateway struct {
 	router         http.Handler
 	proxies        map[Service]*httputil.ReverseProxy
 	streamProxies  map[Service]*httputil.ReverseProxy
+	queryProxy     *httputil.ReverseProxy
+	queryGate      *upstreamGate
 	requestTimeout time.Duration
 	maxBodyBytes   int64
 	maxHeaderBytes int
@@ -90,14 +93,20 @@ func NewGateway(config Config) (*Gateway, error) {
 		maxBodyBytes: config.MaxBodyBytes, maxHeaderBytes: config.MaxHeaderBytes, traffic: newTraffic(trafficConfig, config.Now), streamContext: streamContext, stopStreams: stopStreams}
 	for _, service := range Services() {
 		target := config.Upstreams[service]
-		if target == nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil ||
-			(target.Path != "" && target.Path != "/") || target.RawQuery != "" || target.Fragment != "" || target.Opaque != "" {
+		if !validUpstream(target) {
 			stopStreams()
 			return nil, fmt.Errorf("invalid fixed upstream for %s", service)
 		}
 		copyURL := *target
 		g.proxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: &retryTransport{base: newTransport(config.RequestTimeout, trafficConfig.OrdinaryConcurrency)}}, false)
 		g.streamProxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: newTransport(config.StreamHandshakeTimeout, trafficConfig.StreamConcurrency)}, true)
+	}
+	if config.OrderQuery != nil {
+		if !validUpstream(config.OrderQuery) {
+			stopStreams()
+			return nil, errors.New("invalid fixed upstream for order-query")
+		}
+		g.configureOrderQuery(config.OrderQuery)
 	}
 	router := chi.NewRouter()
 	router.Use(g.requestBoundary)
@@ -224,6 +233,11 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 			}
 		}
 		if !g.prepareBody(w, r) {
+			return
+		}
+		if route.service == Order && route.method == http.MethodGet &&
+			(route.path == "/orders" || route.path == "/orders/{id}/history") &&
+			r.ContentLength == 0 && g.tryOrderQuery(w, r) {
 			return
 		}
 		release, admitted := g.traffic.reserve(w, r, route)

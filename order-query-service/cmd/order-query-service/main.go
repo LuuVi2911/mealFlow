@@ -103,6 +103,32 @@ func run(ctx context.Context, args []string) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	var freshness *projection.Freshness
+	if command := os.Getenv("ORDER_QUERY_COMMAND_URL"); command != "" {
+		var standby *pgxpool.Pool
+		if dsn := os.Getenv("ORDER_QUERY_STANDBY_DATABASE_URL"); dsn != "" {
+			standby, err = dbpool.Open(startup, dsn, "ORDER_QUERY_STANDBY")
+			if err != nil {
+				return errors.New("cannot open Order Query standby pool")
+			}
+			defer standby.Close()
+		}
+		broker, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+		if err != nil {
+			return err
+		}
+		defer broker.Close()
+		freshness, err = projection.NewFreshness(store, standby, command, os.Getenv("ORDER_QUERY_SERVICE_TOKEN"), broker, boundary)
+		if err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			freshness.Run(ctx)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	addr := os.Getenv("ORDER_QUERY_HTTP_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8089"
@@ -112,7 +138,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer listener.Close()
-	server := &http.Server{Handler: api.NewRouter(store, verifier), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: api.NewRouter(store, verifier, freshness), ReadHeaderTimeout: 5 * time.Second}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
 	consumerDone := make(chan struct{})
