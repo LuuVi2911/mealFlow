@@ -212,3 +212,11 @@ index bloat measurement. Compare index sizes at equal live cardinality. Use
 ordinary vacuum and analyze first. Index review never rebuilds automatically.
 The X10 test deliberately interrupts a concurrent rebuild only on a fresh
 disposable stack, checks the invalid remnant and validates recovery.
+
+## Restaurant standby reads
+
+Run `python3 -B scripts/verify_standby.py` with Docker, Go, Python 3 and PostgreSQL 17 client tools. It creates two disposable PostgreSQL nodes on loopback. The check pauses replay, changes the primary price, verifies the quote, fences the writer and tests promotion after replay catches up.
+
+For a host-run Restaurant service, set `RESTAURANT_STANDBY_DATABASE_URL` to a separate reader login on the streaming standby. The reader needs schema usage, SELECT on restaurants, menus and food_items, and EXECUTE on browse_lag_us(uuid). Grant no write access. Keep `RESTAURANT_DATABASE_URL` on the writable primary. The service publishes a heartbeat every 500 ms when the reader is configured. Only public profile and menu reads qualify for replica routing. Missing telemetry, paused replay, a different timeline or lag above two seconds sends those reads to the primary. A standby unavailable during startup requires a service restart to re-enable replica routing.
+
+Before a planned switch, stop writes, fence every writer login and drain existing sessions. Record the final flushed WAL position and timeline. Verify the replacement is streaming on that timeline and has replayed through that position. Shut down the old writer and confirm it is fenced before promotion. Verify acknowledged data and writable status on the replacement. Repoint the primary DSN, drain old pools and restart the service. Rebuild the old node as a standby before enabling its reader DSN. If the final position or fencing cannot be verified, keep writes disabled.
