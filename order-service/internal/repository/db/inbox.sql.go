@@ -13,17 +13,18 @@ import (
 )
 
 const claimReceipt = `-- name: ClaimReceipt :one
-INSERT INTO processed_events (consumer_name,event_id) VALUES ($1,$2)
+INSERT INTO processed_events (consumer_name,event_id,fingerprint) VALUES ($1,$2,sha256($3::bytea))
 ON CONFLICT (consumer_name,event_id) DO NOTHING RETURNING event_id
 `
 
 type ClaimReceiptParams struct {
 	ConsumerName string
 	EventID      string
+	Raw          []byte
 }
 
 func (q *Queries) ClaimReceipt(ctx context.Context, arg ClaimReceiptParams) (string, error) {
-	row := q.db.QueryRow(ctx, claimReceipt, arg.ConsumerName, arg.EventID)
+	row := q.db.QueryRow(ctx, claimReceipt, arg.ConsumerName, arg.EventID, arg.Raw)
 	var event_id string
 	err := row.Scan(&event_id)
 	return event_id, err
@@ -84,9 +85,32 @@ func (q *Queries) DeletePendingWorkflowEvent(ctx context.Context, arg DeletePend
 	return result.RowsAffected(), nil
 }
 
+const finishWorkflowCase = `-- name: FinishWorkflowCase :exec
+UPDATE workflow_diagnostics d SET
+    attempts=d.attempts+p.attempts+1,
+    dependency=p.dependency,
+    first_failed_at=least(d.first_failed_at,p.created_at),
+    disposition=CASE WHEN d.disposition='PENDING' THEN $3::text ELSE d.disposition END,
+    resolved_at=CASE WHEN d.disposition='PENDING' THEN clock_timestamp() ELSE NULL END
+FROM pending_events p
+WHERE p.consumer_name=$1 AND p.event_id=$2
+  AND (d.consumer_name,d.topic,d.partition,d.offset_no)=(p.consumer_name,p.topic,p.partition,p.offset_no)
+`
+
+type FinishWorkflowCaseParams struct {
+	ConsumerName string
+	EventID      string
+	Outcome      string
+}
+
+func (q *Queries) FinishWorkflowCase(ctx context.Context, arg FinishWorkflowCaseParams) error {
+	_, err := q.db.Exec(ctx, finishWorkflowCase, arg.ConsumerName, arg.EventID, arg.Outcome)
+	return err
+}
+
 const insertWorkflowDiagnostic = `-- name: InsertWorkflowDiagnostic :exec
-INSERT INTO workflow_diagnostics(consumer_name,topic,partition,offset_no,event_id,order_id,event_key,event_bytes,event_headers,broker_timestamp,reason)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+INSERT INTO workflow_diagnostics(consumer_name,topic,partition,offset_no,event_id,order_id,event_key,event_bytes,event_headers,broker_timestamp,reason,correlation_id,first_failed_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp())
 ON CONFLICT (consumer_name,topic,partition,offset_no) DO NOTHING
 `
 
@@ -102,6 +126,7 @@ type InsertWorkflowDiagnosticParams struct {
 	EventHeaders    []byte
 	BrokerTimestamp pgtype.Timestamptz
 	Reason          string
+	CorrelationID   pgtype.Text
 }
 
 func (q *Queries) InsertWorkflowDiagnostic(ctx context.Context, arg InsertWorkflowDiagnosticParams) error {
@@ -117,6 +142,7 @@ func (q *Queries) InsertWorkflowDiagnostic(ctx context.Context, arg InsertWorkfl
 		arg.EventHeaders,
 		arg.BrokerTimestamp,
 		arg.Reason,
+		arg.CorrelationID,
 	)
 	return err
 }
@@ -153,6 +179,24 @@ func (q *Queries) LockDueWorkflowEvent(ctx context.Context, arg LockDueWorkflowE
 	return i, err
 }
 
+const receiptConflict = `-- name: ReceiptConflict :one
+SELECT coalesce(fingerprint<>sha256($3::bytea),false)::boolean AS conflict
+FROM processed_events WHERE consumer_name=$1 AND event_id=$2
+`
+
+type ReceiptConflictParams struct {
+	ConsumerName string
+	EventID      string
+	Raw          []byte
+}
+
+func (q *Queries) ReceiptConflict(ctx context.Context, arg ReceiptConflictParams) (bool, error) {
+	row := q.db.QueryRow(ctx, receiptConflict, arg.ConsumerName, arg.EventID, arg.Raw)
+	var conflict bool
+	err := row.Scan(&conflict)
+	return conflict, err
+}
+
 const rescheduleWorkflowEvent = `-- name: RescheduleWorkflowEvent :execrows
 UPDATE pending_events SET dependency=$3,attempts=attempts+1,next_attempt_at=$4
 WHERE consumer_name=$1 AND event_id=$2
@@ -176,4 +220,25 @@ func (q *Queries) RescheduleWorkflowEvent(ctx context.Context, arg RescheduleWor
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const wakeWorkflowDependencies = `-- name: WakeWorkflowDependencies :exec
+WITH waiting AS (
+    SELECT e.consumer_name,e.event_id FROM pending_events e
+    WHERE e.consumer_name=$1 AND e.order_id=$2 AND e.next_attempt_at>$3
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE pending_events p SET next_attempt_at=$3
+FROM waiting w WHERE (p.consumer_name,p.event_id)=(w.consumer_name,w.event_id)
+`
+
+type WakeWorkflowDependenciesParams struct {
+	ConsumerName  string
+	OrderID       uuid.UUID
+	NextAttemptAt pgtype.Timestamptz
+}
+
+func (q *Queries) WakeWorkflowDependencies(ctx context.Context, arg WakeWorkflowDependenciesParams) error {
+	_, err := q.db.Exec(ctx, wakeWorkflowDependencies, arg.ConsumerName, arg.OrderID, arg.NextAttemptAt)
+	return err
 }

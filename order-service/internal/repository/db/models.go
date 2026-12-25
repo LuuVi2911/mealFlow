@@ -268,6 +268,7 @@ type ProcessedEvent struct {
 	ConsumerName string
 	EventID      string
 	ProcessedAt  pgtype.Timestamptz
+	Fingerprint  []byte
 }
 
 type WorkflowDiagnostic struct {
@@ -283,4 +284,14 @@ type WorkflowDiagnostic struct {
 	BrokerTimestamp pgtype.Timestamptz
 	Reason          string
 	RecordedAt      pgtype.Timestamptz
+	CorrelationID   pgtype.Text
+	Fingerprint     []byte
+	Dependency      pgtype.Text
+	Attempts        int32
+	FirstFailedAt   pgtype.Timestamptz
+	Disposition     string
+	RedriveActor    pgtype.Text
+	RedriveReason   pgtype.Text
+	RedrivenAt      pgtype.Timestamptz
+	ResolvedAt      pgtype.Timestamptz
 }
