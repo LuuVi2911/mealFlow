@@ -43,3 +43,11 @@ output=$(go test -count=1 -v -run '^TestDeliveryRedrive$' ./cmd/delivery-service
 grep -E '^--- PASS: TestDeliveryRedrive |poison offset' <<< "$output"
 grep -q '^--- PASS: TestDeliveryRedrive ' <<< "$output"
 if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
+cd ../notification-service
+output=$(go test -count=1 -v -run '^TestNotificationRedrive$' ./internal/application 2>&1) || {
+    printf '%s\n' "$output" >&2
+    exit 1
+}
+grep -E '^--- PASS: TestNotificationRedrive |poison offset' <<< "$output"
+grep -q '^--- PASS: TestNotificationRedrive ' <<< "$output"
+if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
