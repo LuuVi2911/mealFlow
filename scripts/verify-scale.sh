@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 && ( $1 == X02 || $1 == X03 || $1 == X04 ) ]] || { echo "Usage: $0 X02|X03|X04" >&2; exit 2; }
+[[ $# == 1 && ( $1 == X02 || $1 == X03 || $1 == X04 || $1 == X07 ) ]] || { echo "Usage: $0 X02|X03|X04|X07" >&2; exit 2; }
 unset MEALFLOW_TEST_KAFKA_BROKERS
 export GOWORK=off
 if [[ $1 != X02 ]]; then
@@ -15,6 +15,12 @@ if [[ $1 != X02 ]]; then
         grep -q "^--- PASS: $3 " <<< "$output"
         if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
     }
+    if [[ $1 == X07 ]]; then
+        check contracts ./events/v1 TestEventFixtures
+        check order-service ./internal/repository TestViewPublication
+        check order-query-service ./internal/projection TestProjectionReplay
+        exec python3 -B scripts/verify_order_query.py
+    fi
     if [[ $1 == X04 ]]; then
         check contracts ./events/v1 TestEventFixtures
         check api-gateway ./internal/api TestGatewayPolicy

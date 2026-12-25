@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,17 +83,29 @@ func TestProjectionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer producer.Close()
-	send := func(body []byte) {
+	send := func(body []byte) *kgo.Record {
 		t.Helper()
 		rec := &kgo.Record{Topic: events.OrderTopic, Key: []byte(event.OrderID), Value: body}
 		if err := producer.ProduceSync(ctx, rec).FirstErr(); err != nil {
 			t.Fatal(err)
 		}
+		return rec
+	}
+	before := send([]byte("before-snapshot"))
+	captured := fmt.Sprintf("%s:%d:%d\n", events.OrderTopic, before.Partition, before.Offset+1)
+	boundary, err := projection.ReadBoundary(strings.NewReader(captured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range int32(3) {
+		if i != before.Partition {
+			boundary[i] = 0
+		}
 	}
 	poll := func(expected []byte) {
 		t.Helper()
 		client, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(projection.Group),
-			kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit())
+			kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.DisableAutoCommit(), kgo.AdjustFetchOffsetsFn(boundary.Adjust))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,6 +130,10 @@ func TestProjectionReplay(t *testing.T) {
 	}
 	if _, err := store.History(ctx, customer, order); !errors.Is(err, projection.ErrNotFound) {
 		t.Fatalf("gap reached history: %v", err)
+	}
+	expected := append(append(append([]byte{}, encode(event)...), '\n'), encode(second)...)
+	if err := store.VerifySnapshot(ctx, bytes.NewReader(expected)); err == nil {
+		t.Fatal("snapshot verification accepted a gap")
 	}
 	store = projection.New(pool)
 	send(raw)
@@ -142,6 +160,12 @@ func TestProjectionReplay(t *testing.T) {
 	second.Payload = bytes.ReplaceAll(second.Payload, []byte("00000000-0000-4000-8000-000000000002"), []byte("00000000-0000-4000-8000-000000000003"))
 	if err := store.Apply(ctx, encode(second)); err == nil {
 		t.Fatal("accepted owner change")
+	}
+	if err := store.VerifySnapshot(ctx, bytes.NewReader(expected)); err != nil {
+		t.Fatalf("replayed snapshot differs: %v", err)
+	}
+	if err := store.VerifySnapshot(ctx, bytes.NewReader(encode(event))); err == nil {
+		t.Fatal("snapshot verification accepted an extra version")
 	}
 	history, err := store.History(ctx, customer, order)
 	if err != nil || len(history) != 2 || history[0].Version != 1 || history[1].Version != 2 {

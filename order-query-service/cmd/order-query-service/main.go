@@ -48,8 +48,9 @@ func run(ctx context.Context, args []string) error {
 		return projection.Migrate(ctx, pool)
 	}
 	importing := len(args) == 1 && args[0] == "import"
-	if (len(args) != 0 && !importing) || dsn == "" {
-		return errors.New("expected configured Order Query server, migrate or import")
+	verifying := len(args) == 1 && args[0] == "verify"
+	if (len(args) != 0 && !importing && !verifying) || dsn == "" {
+		return errors.New("expected configured Order Query server, migrate, import or verify")
 	}
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -61,6 +62,9 @@ func run(ctx context.Context, args []string) error {
 	store := projection.New(pool)
 	if err := store.Ready(startup); err != nil {
 		return errors.New("Order Query schema unavailable")
+	}
+	if verifying {
+		return store.VerifySnapshot(ctx, os.Stdin)
 	}
 	if importing {
 		input := bufio.NewScanner(os.Stdin)
@@ -86,6 +90,17 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("missing Order Query Kafka broker")
 		}
 	}
+	var boundary projection.Boundary
+	if path := os.Getenv("ORDER_QUERY_START_OFFSETS_FILE"); path != "" {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		boundary, err = projection.ReadBoundary(f)
+		if err := errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	addr := os.Getenv("ORDER_QUERY_HTTP_ADDR")
@@ -104,7 +119,7 @@ func run(ctx context.Context, args []string) error {
 	go func() {
 		defer close(consumerDone)
 		for ctx.Err() == nil {
-			if err := consume(ctx, store, brokers); err != nil && ctx.Err() == nil {
+			if err := consume(ctx, store, brokers, boundary); err != nil && ctx.Err() == nil {
 				slog.Warn("Order Query consumer will retry from committed offsets")
 			}
 			select {
@@ -127,9 +142,13 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func consume(ctx context.Context, store *projection.Store, brokers []string) error {
-	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(projection.Group),
-		kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll())
+func consume(ctx context.Context, store *projection.Store, brokers []string, boundary projection.Boundary) error {
+	options := []kgo.Opt{kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(projection.Group),
+		kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll()}
+	if boundary != nil {
+		options = append(options, kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.AdjustFetchOffsetsFn(boundary.Adjust))
+	}
+	client, err := kgo.NewClient(options...)
 	if err != nil {
 		return err
 	}
