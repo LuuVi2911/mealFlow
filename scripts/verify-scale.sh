@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# == 1 && $1 == X02 ]] || { echo "Usage: $0 X02" >&2; exit 2; }
+unset MEALFLOW_TEST_KAFKA_BROKERS
+export GOWORK=off
+cd order-service
+for test in TestRetryWindow TestInboxMigration TestDeferredEvent TestOrderLifecycleReplay; do
+    case "$test" in
+        TestDeferredEvent) package=messaging ;;
+        TestInboxMigration) package=repository ;;
+        *) package=application ;;
+    esac
+    output=$(go test -count=1 -v -run "^${test}$" "./internal/$package" 2>&1) || {
+        printf '%s\n' "$output" >&2
+        exit 1
+    }
+    grep -E '^--- PASS: |storage loss offset=|redrive claim' <<< "$output"
+    grep -q "^--- PASS: $test " <<< "$output"
+    if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
+done

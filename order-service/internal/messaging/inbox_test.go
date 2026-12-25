@@ -1,6 +1,7 @@
 package messaging_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,7 +74,7 @@ func TestDeferredEvent(t *testing.T) {
 		return application.Applied(), nil
 	}
 	group := "o03-test-" + uuid.NewString()
-	inbox, err := application.NewInbox(database.Store, group, handler, application.ReplayPolicy{MaxAttempts: 2, BaseDelay: time.Second, MaxDelay: 2 * time.Second}, func(context.Context, *db.Queries) (time.Time, error) { return time.Unix(clock.Load(), 0).UTC(), nil })
+	inbox, err := application.NewInbox(database.Store, group, handler, application.ReplayPolicy{MaxAttempts: 8, BaseDelay: time.Second, MaxDelay: 2 * time.Second}, func(context.Context, *db.Queries) (time.Time, error) { return time.Unix(clock.Load(), 0).UTC(), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,12 +269,137 @@ func TestDeferredEvent(t *testing.T) {
 	if ok, err := inbox.ReplayDue(ctx); err != nil || !ok {
 		t.Fatalf("first unresolved replay %t %v", ok, err)
 	}
-	clock.Store(now.Add(4 * time.Second).Unix())
+	for n := 2; n < 8; n++ {
+		clock.Add(2)
+		if ok, err := inbox.ReplayDue(ctx); err != nil || !ok {
+			t.Fatalf("attempt %d: %v", n, err)
+		}
+	}
+	clock.Add(2)
 	if ok, err := inbox.ReplayDue(ctx); err != nil || !ok {
 		t.Fatalf("exhausted replay %t %v", ok, err)
 	}
 	assertCount("SELECT count(*) FROM pending_events", 0)
 	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE order_id=$1 AND reason='REPLAY_EXHAUSTED' AND event_bytes=$2", 1, missingOrder.String(), never)
+	// FI-28. An exhausted receipt survives repair and concurrent operator claims.
+	repaired, attempt3 := create()
+	original := event(repaired.ID, attempt3, repaired.CorrelationID)
+	rec := publish(repaired.ID, original)
+	consume(restarted, 1)
+	changed := bytes.Replace(original, []byte(`"amountMinor":1200`), []byte(`"amountMinor":1300`), 1)
+	publish(repaired.ID, changed)
+	consume(restarted, 1)
+	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE reason='EVENT_ID_CONFLICT' AND event_bytes=$1", 1, changed)
+	for n := 1; n <= 8; n++ {
+		clock.Add(11)
+		if worked, err := inbox.ReplayDue(ctx); err != nil || !worked {
+			t.Fatalf("retry %d: worked=%t err=%v", n, worked, err)
+		}
+	}
+	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE attempts=8 AND dependency='PAYMENT_PENDING' AND event_bytes=$1", 1, original)
+	checkout(repaired, attempt3)
+	const claim = "SELECT redrive_workflow($1,$2,$3,$4,'DEPENDENCY_REPAIRED')"
+	args := []any{group, rec.Topic, rec.Partition, rec.Offset}
+	if _, err := database.Runtime.Exec(ctx, claim, args...); err == nil {
+		t.Fatal("runtime role could redrive a case")
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			var claimed bool
+			err := database.Admin.QueryRow(ctx, claim, args...).Scan(&claimed)
+			if err == nil && !claimed {
+				err = pgx.ErrNoRows
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	claims := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			claims++
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+	}
+	if claims != 1 {
+		t.Fatalf("redrive claims %d", claims)
+	}
+	if ok, err := inbox.ReplayDue(ctx); !ok || err != nil {
+		t.Fatalf("repaired replay %t %v", ok, err)
+	}
+	publish(repaired.ID, original)
+	consume(restarted, 1)
+	assertState(repaired.ID, "RESTAURANT_PENDING", 3)
+	assertCount("SELECT count(*) FROM pending_events", 0)
+	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE disposition='APPLIED' AND event_bytes=$1 AND redrive_actor=current_user::text", 0, original)
+	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE disposition='APPLIED' AND event_bytes=$1 AND redrive_actor='admin' AND resolved_at IS NOT NULL", 1, original)
+	// The malformed record and the following valid event must share a partition.
+	restarted.Close()
+	last, attempt4 := create()
+	checkout(last, attempt4)
+	broken := publish(last.ID, malformed)
+	good := publish(last.ID, event(last.ID, attempt4, last.CorrelationID))
+	if broken.Partition != good.Partition || broken.Offset+1 != good.Offset {
+		t.Fatal("expected adjacent records")
+	}
+	offset := func() int64 {
+		return testutil.CommittedOffset(t, ctx, producer, group, broken.Topic, broken.Partition)
+	}
+	before := offset()
+	if _, err := database.Admin.Exec(ctx, "REVOKE INSERT ON workflow_diagnostics FROM order_runtime"); err != nil {
+		t.Fatal(err)
+	}
+	newReader := func(handle messaging.RecordHandler) *messaging.Consumer {
+		t.Helper()
+		reader, err := messaging.NewConsumer(brokers, group, []string{events.PaymentTopic}, handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(reader.Close)
+		return reader
+	}
+	unavailable := newReader(inbox.Consume)
+	if _, err := unavailable.PollOnce(ctx, 32); err == nil {
+		t.Fatal("advanced without diagnostic storage")
+	}
+	unavailable.Close()
+	if offset() != before {
+		t.Fatal("storage failure advanced partition")
+	}
+	if _, err := database.Admin.Exec(ctx, "GRANT INSERT ON workflow_diagnostics TO order_runtime"); err != nil {
+		t.Fatal(err)
+	}
+	afterCommit := errors.New("stop after database commit")
+	interrupted := newReader(func(ctx context.Context, record domain.BrokerRecord) error {
+		if err := inbox.Consume(ctx, record); err != nil {
+			return err
+		}
+		if record.Offset == good.Offset {
+			return afterCommit
+		}
+		return nil
+	})
+	consume(interrupted, 1)
+	if _, err := interrupted.PollOnce(ctx, 1); !errors.Is(err, afterCommit) {
+		t.Fatalf("crash boundary: %v", err)
+	}
+	interrupted.Close()
+	if offset() != good.Offset {
+		t.Fatal("did not preserve durable prefix")
+	}
+	assertState(last.ID, "RESTAURANT_PENDING", 3)
+	consume(newReader(inbox.Consume), 1)
+	if offset() != good.Offset+1 {
+		t.Fatal("restart did not commit redelivered input")
+	}
+	assertCount("SELECT count(*) FROM order_history WHERE order_id=$1", 3, last.ID)
+	assertCount("SELECT count(*) FROM workflow_diagnostics WHERE partition=$1 AND offset_no=$2 AND event_bytes=$3", 1, broken.Partition, broken.Offset, malformed)
+	t.Logf("storage loss offset=%d, interrupted offset=%d, recovered offset=%d", before, good.Offset, offset())
+	t.Log("eight failed attempts, one redrive claim, one applied resolution and unchanged receipt")
 	t.Logf("consumer order=%s recovered_version=3 malformed_topic=%s partition=%d offset=%d exhausted_order=%s",
 		second.ID, bad.Topic, bad.Partition, bad.Offset, missingOrder)
 	t.Log("early duplicate deferred once, prerequisite applied once, failed receipt/effect rolled back and contiguous broker restart retried both offsets; malformed and exhausted inputs retained")

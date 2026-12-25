@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"strings"
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
@@ -71,6 +73,23 @@ func NewInbox(store *repository.Store, name string, handler WorkflowHandler, pol
 	return &Inbox{store: store, name: name, handler: handler, policy: policy, clock: clock}, nil
 }
 
+var errConflictingEvent = errors.New("conflicting workflow event identity")
+
+func (i *Inbox) claim(ctx context.Context, q *db.Queries, id string, raw []byte) (bool, error) {
+	_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{ConsumerName: i.name, EventID: id, Raw: raw})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err == nil, err
+	}
+	conflict, err := q.ReceiptConflict(ctx, db.ReceiptConflictParams{ConsumerName: i.name, EventID: id, Raw: raw})
+	if err != nil {
+		return false, err
+	}
+	if conflict {
+		return false, errConflictingEvent
+	}
+	return false, nil
+}
+
 // Consume only acknowledges a validated event once the receipt and effect,
 // pending work or diagnostic are committed. Unrelated valid events are ignored
 // because service topics also contain facts for other consumers.
@@ -90,11 +109,11 @@ func (i *Inbox) Consume(ctx context.Context, record domain.BrokerRecord) error {
 	}
 	return i.store.WithTransaction(ctx, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{ConsumerName: i.name, EventID: envelope.EventID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+		fresh, err := i.claim(ctx, q, envelope.EventID, record.Value)
+		if errors.Is(err, errConflictingEvent) {
+			return i.recordDiagnostic(ctx, q, record, "EVENT_ID_CONFLICT")
 		}
-		if err != nil {
+		if err != nil || !fresh {
 			return err
 		}
 		outcome, err := i.runHandler(ctx, tx, envelope)
@@ -119,7 +138,7 @@ func (i *Inbox) Consume(ctx context.Context, record domain.BrokerRecord) error {
 			if err != nil {
 				return err
 			}
-			return q.DeferWorkflowEvent(ctx, db.DeferWorkflowEventParams{ConsumerName: i.name, EventID: envelope.EventID, OrderID: orderID, Dependency: outcome.detail, EventBytes: record.Value, Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, NextAttemptAt: repository.Timestamp(at.Add(i.policy.BaseDelay)), EventKey: record.Key, EventHeaders: headers, BrokerTimestamp: optionalTimestamp(record.Timestamp)})
+			return q.DeferWorkflowEvent(ctx, db.DeferWorkflowEventParams{ConsumerName: i.name, EventID: envelope.EventID, OrderID: orderID, Dependency: outcome.detail, EventBytes: record.Value, Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, NextAttemptAt: repository.Timestamp(at.Add(i.retryDelay(0))), EventKey: record.Key, EventHeaders: headers, BrokerTimestamp: optionalTimestamp(record.Timestamp)})
 		default:
 			return errors.New("unknown workflow outcome")
 		}
@@ -149,6 +168,20 @@ func (i *Inbox) runHandler(ctx context.Context, tx pgx.Tx, envelope events.Envel
 		return WorkflowOutcome{}, err
 	}
 	if outcome.kind == outcomeApplied {
+		id, err := uuid.Parse(envelope.OrderID)
+		if err != nil {
+			return WorkflowOutcome{}, err
+		}
+		q := db.New(effect)
+		now, err := i.clock(ctx, q)
+		if err != nil {
+			return WorkflowOutcome{}, err
+		}
+		if err := q.WakeWorkflowDependencies(ctx, db.WakeWorkflowDependenciesParams{
+			ConsumerName: i.name, OrderID: id, NextAttemptAt: repository.Timestamp(now),
+		}); err != nil {
+			return WorkflowOutcome{}, err
+		}
 		return outcome, effect.Commit(ctx)
 	}
 	if (outcome.kind != outcomeDeferred && outcome.kind != outcomeRejected) || !safeCode(outcome.detail) {
@@ -190,18 +223,22 @@ func (i *Inbox) diagnose(ctx context.Context, record domain.BrokerRecord, reason
 }
 func (i *Inbox) recordDiagnostic(ctx context.Context, q *db.Queries, record domain.BrokerRecord, reason string) error {
 	var identity struct {
-		EventID string `json:"eventId"`
-		OrderID string `json:"orderId"`
+		EventID       string `json:"eventId"`
+		OrderID       string `json:"orderId"`
+		CorrelationID string `json:"correlationId"`
 	}
 	if err := json.Unmarshal(record.Value, &identity); err != nil {
 		identity.EventID = ""
 		identity.OrderID = ""
+		identity.CorrelationID = ""
 	}
 	headers, err := encodeHeaders(record.Headers)
 	if err != nil {
 		return err
 	}
-	return q.InsertWorkflowDiagnostic(ctx, db.InsertWorkflowDiagnosticParams{ConsumerName: i.name, Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), EventKey: record.Key, EventBytes: record.Value, EventHeaders: headers, BrokerTimestamp: optionalTimestamp(record.Timestamp), Reason: reason})
+	// PostgreSQL text cannot contain NUL. Keep the unmodified bytes in the case.
+	clean := func(value string) pgtype.Text { return repository.NullableText(strings.ReplaceAll(value, "\x00", "")) }
+	return q.InsertWorkflowDiagnostic(ctx, db.InsertWorkflowDiagnosticParams{ConsumerName: i.name, Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: clean(identity.EventID), OrderID: clean(identity.OrderID), CorrelationID: clean(identity.CorrelationID), EventKey: record.Key, EventBytes: record.Value, EventHeaders: headers, BrokerTimestamp: optionalTimestamp(record.Timestamp), Reason: reason})
 }
 
 // ReplayDue claims one due pending input under lock. Its committed receipt is
@@ -234,7 +271,7 @@ func (i *Inbox) ReplayDue(ctx context.Context) (bool, error) {
 			if err := i.recordDiagnostic(ctx, q, record, "INVALID_DEFERRED_EVENT"); err != nil {
 				return err
 			}
-			return deletePending(ctx, q, pending)
+			return deletePending(ctx, q, pending, "REJECTED")
 		}
 		outcome, err := i.runHandler(ctx, tx, envelope)
 		if err != nil {
@@ -242,19 +279,19 @@ func (i *Inbox) ReplayDue(ctx context.Context) (bool, error) {
 		}
 		switch outcome.kind {
 		case outcomeApplied:
-			return deletePending(ctx, q, pending)
+			return deletePending(ctx, q, pending, "APPLIED")
 		case outcomeRejected:
 			if err := i.recordDiagnostic(ctx, q, record, outcome.detail); err != nil {
 				return err
 			}
-			return deletePending(ctx, q, pending)
+			return deletePending(ctx, q, pending, "REJECTED")
 		case outcomeDeferred:
 			attempts := pending.Attempts + 1
 			if attempts >= i.policy.MaxAttempts {
 				if err := i.recordDiagnostic(ctx, q, record, "REPLAY_EXHAUSTED"); err != nil {
 					return err
 				}
-				return deletePending(ctx, q, pending)
+				return deletePending(ctx, q, pending, "REJECTED")
 			}
 			at, err := i.clock(ctx, q)
 			if err != nil {
@@ -275,7 +312,10 @@ func (i *Inbox) ReplayDue(ctx context.Context) (bool, error) {
 	return processed && err == nil, err
 }
 
-func deletePending(ctx context.Context, q *db.Queries, pending db.PendingEvent) error {
+func deletePending(ctx context.Context, q *db.Queries, pending db.PendingEvent, resolution string) error {
+	if err := q.FinishWorkflowCase(ctx, db.FinishWorkflowCaseParams{ConsumerName: pending.ConsumerName, EventID: pending.EventID, Outcome: resolution}); err != nil {
+		return err
+	}
 	count, err := q.DeletePendingWorkflowEvent(ctx, db.DeletePendingWorkflowEventParams{ConsumerName: pending.ConsumerName, EventID: pending.EventID})
 	if err != nil {
 		return err
@@ -290,11 +330,12 @@ func (i *Inbox) retryDelay(attempts int32) time.Duration {
 	delay := i.policy.BaseDelay
 	for n := int32(0); n < attempts && delay < i.policy.MaxDelay; n++ {
 		if delay > i.policy.MaxDelay/2 {
-			return i.policy.MaxDelay
+			delay = i.policy.MaxDelay
+			break
 		}
 		delay *= 2
 	}
-	return min(delay, i.policy.MaxDelay)
+	return time.Duration(rand.Int64N(int64(delay)))
 }
 
 func (i *Inbox) RunReplay(ctx context.Context, interval time.Duration) error {
@@ -337,11 +378,11 @@ func (i *Inbox) ApplyReconciledPayment(ctx context.Context, orderID uuid.UUID, r
 	}
 	return i.store.WithTransaction(ctx, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{ConsumerName: i.name, EventID: envelope.EventID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+		fresh, err := i.claim(ctx, q, envelope.EventID, raw)
+		if errors.Is(err, errConflictingEvent) {
+			return errInvalidReconciledPayment
 		}
-		if err != nil {
+		if err != nil || !fresh {
 			return err
 		}
 		outcome, err := i.runHandler(ctx, tx, envelope)
