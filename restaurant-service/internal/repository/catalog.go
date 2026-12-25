@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/LuuVi2911/mealFlow/restaurant-service/internal/domain"
@@ -17,7 +18,10 @@ import (
 )
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool                    *pgxpool.Pool
+	reader                  *pgxpool.Pool
+	source                  uuid.UUID
+	replicaReads, fallbacks atomic.Uint64
 }
 
 func New(pool *pgxpool.Pool) *Store {
@@ -26,7 +30,19 @@ func New(pool *pgxpool.Pool) *Store {
 
 func (s *Store) Ready(ctx context.Context) error {
 	// Verify the schema and runtime role, rather than only the TCP connection.
-	err := dbpool.Ready(ctx, s.pool, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events, restaurant_orders, restaurant_order_items, processed_events, kitchen_diagnostics, kitchen_command_results WHERE false`)
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	writable, err := db.New(conn).CheckWriter(ctx)
+	if err != nil {
+		return err
+	}
+	if !writable {
+		return errors.New("restaurant primary is read-only")
+	}
+	_, err = conn.Exec(ctx, `SELECT 1 FROM restaurants, restaurant_opening_hours, menus, food_items, food_categories, outbox_events, restaurant_orders, restaurant_order_items, processed_events, kitchen_diagnostics, kitchen_command_results WHERE false`)
 	if err != nil {
 		return fmt.Errorf("check restaurant catalog readiness: %w", err)
 	}
@@ -34,12 +50,9 @@ func (s *Store) Ready(ctx context.Context) error {
 }
 
 func (s *Store) PublicRestaurant(ctx context.Context, id uuid.UUID) (domain.Restaurant, error) {
-	conn, err := dbpool.Acquire(ctx, s.pool)
-	if err != nil {
-		return domain.Restaurant{}, err
-	}
-	defer conn.Release()
-	row, err := db.New(conn).GetPublicRestaurant(ctx, id)
+	row, err := browse(ctx, s, func(ctx context.Context, q *db.Queries) (db.GetPublicRestaurantRow, error) {
+		return q.GetPublicRestaurant(ctx, id)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Restaurant{}, domain.ErrRestaurantNotFound
 	}
@@ -53,13 +66,8 @@ func (s *Store) PublicRestaurant(ctx context.Context, id uuid.UUID) (domain.Rest
 }
 
 func (s *Store) PublicMenu(ctx context.Context, id uuid.UUID, page domain.Page) (domain.Menu, error) {
-	conn, err := dbpool.Acquire(ctx, s.pool)
-	if err != nil {
-		return domain.Menu{}, err
-	}
-	defer conn.Release()
-	row, err := db.New(conn).GetPublicMenuPage(ctx, db.GetPublicMenuPageParams{
-		RestaurantID: id, CursorID: page.Cursor, PageSize: page.Limit + 1,
+	row, err := browse(ctx, s, func(ctx context.Context, q *db.Queries) (db.GetPublicMenuPageRow, error) {
+		return q.GetPublicMenuPage(ctx, db.GetPublicMenuPageParams{RestaurantID: id, CursorID: page.Cursor, PageSize: page.Limit + 1})
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Menu{}, domain.ErrRestaurantNotFound

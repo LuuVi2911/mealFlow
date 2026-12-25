@@ -130,7 +130,22 @@ func serve(ctx context.Context) error {
 		MaxHeaderBytes:    16 * 1024,
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan error, 3)
+	workers := 3
+	workerDone := make(chan error, 4)
+	if dsn := os.Getenv("RESTAURANT_STANDBY_DATABASE_URL"); dsn != "" {
+		reader, err := dbpool.Open(startup, dsn, "RESTAURANT_STANDBY")
+		if err != nil {
+			slog.Warn("restaurant standby unavailable at startup, using primary")
+		} else {
+			defer reader.Close()
+			if err := store.ConfigureBrowse(startup, reader); err != nil {
+				stopWorker()
+				return err
+			}
+			workers++
+			go func() { workerDone <- store.RunHeartbeat(workerCtx) }()
+		}
+	}
 	go func() { workerDone <- kitchen.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() {
 		workerDone <- messaging.RunKitchen(workerCtx, strings.Split(brokerConfig, ","), []string{events.OrderTopic}, kitchen.Consume)
@@ -138,7 +153,7 @@ func serve(ctx context.Context) error {
 	go func() { workerDone <- messaging.NewPublisher(store, client).Run(workerCtx) }()
 	defer func() {
 		stopWorker()
-		for range 3 {
+		for range workers {
 			if err := <-workerDone; err != nil {
 				slog.Error("restaurant worker stopped")
 			}

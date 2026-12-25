@@ -9,6 +9,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type BrowseHeartbeat struct {
+	Singleton   bool
+	SourceID    uuid.UUID
+	WrittenAt   pgtype.Timestamptz
+	WalPosition interface{}
+	Timeline    pgtype.Int4
+}
+
 type FoodCategory struct {
 	ID           uuid.UUID
 	RestaurantID uuid.UUID
