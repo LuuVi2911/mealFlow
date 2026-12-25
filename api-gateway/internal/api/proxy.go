@@ -61,6 +61,12 @@ func validUpstream(target *url.URL) bool {
 		target.RawQuery == "" && target.Fragment == "" && target.Opaque == ""
 }
 
+// Copy long-lived SSE bodies in 4 KiB chunks to limit memory per admitted stream.
+type streamCopyBuffer struct{}
+
+func (streamCopyBuffer) Get() []byte { return make([]byte, 4*1024) }
+func (streamCopyBuffer) Put([]byte)  {}
+
 func newProxy(service Service, target *url.URL, transport http.RoundTripper, stream bool) *httputil.ReverseProxy {
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
@@ -110,6 +116,7 @@ func newProxy(service Service, target *url.URL, transport http.RoundTripper, str
 	}
 	if stream {
 		proxy.FlushInterval = -1
+		proxy.BufferPool = streamCopyBuffer{}
 	}
 	return proxy
 }

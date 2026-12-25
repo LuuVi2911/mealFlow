@@ -70,6 +70,20 @@ func TestDriverStatusStream(t *testing.T) {
 	if err != nil || other.HighWater != 0 || len(other.Entries) != 0 {
 		t.Fatal("snapshot leaked across recipients")
 	}
+	mixed, err := inbox.ReadStreams(ctx, []application.StreamCursor{
+		{Recipient: driver, After: 1},
+		{Recipient: uuid.New()},
+		{Recipient: driver, After: 0, Fresh: true},
+		{Recipient: driver, After: 3},
+	}, 10)
+	if err != nil || len(mixed) != 4 {
+		t.Fatalf("read mixed batch: %+v %v", mixed, err)
+	}
+	if len(mixed[0].Batch.Entries) != 1 || mixed[0].Batch.Entries[0].DriverVersion != 5 ||
+		len(mixed[1].Batch.Entries) != 0 || mixed[1].Batch.HighWater != 0 ||
+		!mixed[2].Batch.Resync || mixed[2].Batch.HighWater != 2 || mixed[3].Err != application.ErrInvalidCursor {
+		t.Fatalf("cross-recipient or cursor mismatch: %+v", mixed)
+	}
 	var ok bool
 	if err := database.Runtime.QueryRow(ctx, `SELECT (SELECT count(*) FROM notifications WHERE order_id IS NULL)=2
 		AND NOT EXISTS (SELECT FROM notification_deliveries) AND NOT EXISTS (SELECT FROM outbox_events)`).Scan(&ok); err != nil || !ok {

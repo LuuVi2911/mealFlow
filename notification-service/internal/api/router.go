@@ -39,6 +39,12 @@ func NewRouterWithStreamPolicy(notifications *application.Notifications, verifie
 	if policy.WriteTimeout <= 0 {
 		policy.WriteTimeout = defaults.WriteTimeout
 	}
+	if policy.MaxConnections <= 0 {
+		policy.MaxConnections = defaults.MaxConnections
+	}
+	if policy.Reader == nil {
+		policy.Reader = notifications
+	}
 	h := handler{notifications: notifications, verifier: verifier}
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {

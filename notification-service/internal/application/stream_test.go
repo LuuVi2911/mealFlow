@@ -81,6 +81,18 @@ func TestNotificationStreamReplay(t *testing.T) {
 	policy := api.StreamPolicy{PollInterval: 10 * time.Millisecond, HeartbeatInterval: 100 * time.Millisecond, WriteTimeout: time.Second}
 	firstServer := httptest.NewServer(api.NewRouterWithStreamPolicy(first, verifier, database.Store.Ready, policy))
 	defer firstServer.Close()
+	batched := application.NewStreamReader(second)
+	readerCtx, stopReader := context.WithCancel(ctx)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		batched.Run(readerCtx)
+	}()
+	defer func() {
+		stopReader()
+		<-readerDone
+	}()
+	policy.Reader = batched
 	secondServer := httptest.NewServer(api.NewRouterWithStreamPolicy(second, verifier, repository.New(secondPool).Ready, policy))
 	defer secondServer.Close()
 	gatewayA := testutil.StartGateway(t, ctx, firstServer.URL, tokens.PublicKey)
