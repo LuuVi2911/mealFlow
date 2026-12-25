@@ -62,6 +62,18 @@ type KitchenDiagnostic struct {
 	EventHeaders    []byte
 	BrokerTimestamp pgtype.Timestamptz
 	RecordedAt      pgtype.Timestamptz
+	ConsumerName    pgtype.Text
+	Fingerprint     []byte
+	Dependency      pgtype.Text
+	Disposition     string
+	Attempts        int32
+	LastFailure     pgtype.Timestamptz
+	NextAttemptAt   pgtype.Timestamptz
+	CorrelationID   pgtype.Text
+	RedriveActor    pgtype.Text
+	RedriveReason   pgtype.Text
+	RedrivenAt      pgtype.Timestamptz
+	ResolvedAt      pgtype.Timestamptz
 }
 
 type Menu struct {

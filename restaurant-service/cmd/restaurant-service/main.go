@@ -130,8 +130,8 @@ func serve(ctx context.Context) error {
 		MaxHeaderBytes:    16 * 1024,
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workers := 3
-	workerDone := make(chan error, 4)
+	workers := 4
+	workerDone := make(chan error, 5)
 	if dsn := os.Getenv("RESTAURANT_STANDBY_DATABASE_URL"); dsn != "" {
 		reader, err := dbpool.Open(startup, dsn, "RESTAURANT_STANDBY")
 		if err != nil {
@@ -146,6 +146,7 @@ func serve(ctx context.Context) error {
 			go func() { workerDone <- store.RunHeartbeat(workerCtx) }()
 		}
 	}
+	go func() { workerDone <- kitchen.RunRecovery(workerCtx) }()
 	go func() { workerDone <- kitchen.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() {
 		workerDone <- messaging.RunKitchen(workerCtx, strings.Split(brokerConfig, ","), []string{events.OrderTopic}, kitchen.Consume)
