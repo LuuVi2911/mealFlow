@@ -27,3 +27,11 @@ output=$(go test -count=1 -v -run '^TestPaymentRedrive$' ./cmd/payment-service 2
 grep -E '^--- PASS: TestPaymentRedrive |poison offset' <<< "$output"
 grep -q '^--- PASS: TestPaymentRedrive ' <<< "$output"
 if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
+cd ../restaurant-service
+output=$(go test -count=1 -v -run '^TestKitchenRedrive$' ./internal/application 2>&1) || {
+    printf '%s\n' "$output" >&2
+    exit 1
+}
+grep -E '^--- PASS: TestKitchenRedrive |poison offset' <<< "$output"
+grep -q '^--- PASS: TestKitchenRedrive ' <<< "$output"
+if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi

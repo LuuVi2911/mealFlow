@@ -131,8 +131,8 @@ func (q *Queries) GetTicketByOrder(ctx context.Context, orderID uuid.UUID) (Rest
 }
 
 const insertKitchenDiagnostic = `-- name: InsertKitchenDiagnostic :exec
-INSERT INTO kitchen_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(topic,partition,offset_no) DO NOTHING
+INSERT INTO kitchen_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp,correlation_id,disposition,next_attempt_at,dependency)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(topic,partition,offset_no) DO NOTHING
 `
 
 type InsertKitchenDiagnosticParams struct {
@@ -146,6 +146,10 @@ type InsertKitchenDiagnosticParams struct {
 	EventBytes      []byte
 	EventHeaders    []byte
 	BrokerTimestamp pgtype.Timestamptz
+	CorrelationID   pgtype.Text
+	Disposition     string
+	NextAttemptAt   pgtype.Timestamptz
+	Dependency      pgtype.Text
 }
 
 func (q *Queries) InsertKitchenDiagnostic(ctx context.Context, arg InsertKitchenDiagnosticParams) error {
@@ -160,6 +164,10 @@ func (q *Queries) InsertKitchenDiagnostic(ctx context.Context, arg InsertKitchen
 		arg.EventBytes,
 		arg.EventHeaders,
 		arg.BrokerTimestamp,
+		arg.CorrelationID,
+		arg.Disposition,
+		arg.NextAttemptAt,
+		arg.Dependency,
 	)
 	return err
 }

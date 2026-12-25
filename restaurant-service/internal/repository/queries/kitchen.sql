@@ -23,5 +23,5 @@ INSERT INTO restaurant_order_items(ticket_id,line_no,food_id,name,quantity,optio
 VALUES ($1,$2,$3,$4,$5,$6,$7);
 
 -- name: InsertKitchenDiagnostic :exec
-INSERT INTO kitchen_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(topic,partition,offset_no) DO NOTHING;
+INSERT INTO kitchen_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp,correlation_id,disposition,next_attempt_at,dependency)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(topic,partition,offset_no) DO NOTHING;

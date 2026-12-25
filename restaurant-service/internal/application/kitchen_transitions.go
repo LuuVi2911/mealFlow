@@ -240,10 +240,10 @@ func (k *Kitchen) RunExpiry(ctx context.Context, interval time.Duration) error {
 	return nil
 }
 
-func (k *Kitchen) cancel(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func (k *Kitchen) cancel(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	orderID, err := uuid.Parse(event.OrderID)
 	if err != nil || orderID == uuid.Nil {
-		return diagnoseKitchen(ctx, q, record, "INVALID_ORDER_ID")
+		return decisionResult("INVALID_ORDER_ID")
 	}
 	var request struct {
 		TicketID     uuid.UUID `json:"ticketId"`
@@ -251,23 +251,23 @@ func (k *Kitchen) cancel(ctx context.Context, q *db.Queries, record domain.Broke
 		Reason       string    `json:"reason"`
 	}
 	if err := json.Unmarshal(event.Payload, &request); err != nil || request.TicketID == uuid.Nil || request.RestaurantID == uuid.Nil || !safeReason(request.Reason) {
-		return diagnoseKitchen(ctx, q, record, "INVALID_KITCHEN_CANCELLATION")
+		return decisionResult("INVALID_KITCHEN_CANCELLATION")
 	}
 	ticket, err := q.LockTicketByOrder(ctx, orderID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return diagnoseKitchen(ctx, q, record, "TICKET_NOT_FOUND")
+		return decisionResult("TICKET_NOT_FOUND")
 	}
 	if err != nil {
 		return err
 	}
 	if ticket.ID != request.TicketID || ticket.RestaurantID != request.RestaurantID || ticket.CorrelationID != event.CorrelationID {
-		return diagnoseKitchen(ctx, q, record, "KITCHEN_CANCELLATION_MISMATCH")
+		return decisionResult("KITCHEN_CANCELLATION_MISMATCH")
 	}
 	if ticket.Status == string(domain.Cancelled) {
 		if ticket.Reason != request.Reason {
-			return diagnoseKitchen(ctx, q, record, "KITCHEN_CANCELLATION_CONFLICT")
+			return decisionResult("KITCHEN_CANCELLATION_CONFLICT")
 		}
-		return nil
+		return decisionResult("SATISFIED")
 	}
 	at, err := k.clock(ctx, q)
 	if err != nil {
@@ -275,7 +275,7 @@ func (k *Kitchen) cancel(ctx context.Context, q *db.Queries, record domain.Broke
 	}
 	_, err = transitionTicket(ctx, q, ticket, domain.CancelTicket, request.Reason, event.EventID, at)
 	if errors.Is(err, domain.ErrKitchenConflict) {
-		return diagnoseKitchen(ctx, q, record, "KITCHEN_CANCELLATION_STATE")
+		return decisionResult("KITCHEN_CANCELLATION_STATE")
 	}
 	return err
 }
