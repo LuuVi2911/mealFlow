@@ -35,16 +35,19 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
-	// Archive storage shares Order's database but has its own small pool. A
-	// stalled archive writer cannot hold the business pool's connections.
-	archiveConfig := cfg.Copy()
-	archiveConfig.MaxConns = min(archiveConfig.MaxConns, archiveLimit)
-	archiveConfig.MinConns = 0
-	archivePool, err := pgxpool.NewWithConfig(startup, archiveConfig)
-	if err != nil {
-		return err
+	// During rollback the embedded worker can rejoin the same archive group.
+	var archivePool *pgxpool.Pool
+	switch os.Getenv("ORDER_ARCHIVE_MODE") {
+	case "", "embedded":
+		archivePool, err = openArchivePool(startup, cfg.Copy())
+		if err != nil {
+			return err
+		}
+		defer archivePool.Close()
+	case "external":
+	default:
+		return errors.New("invalid ORDER_ARCHIVE_MODE")
 	}
-	defer archivePool.Close()
 	store := repository.New(pool)
 	if err := store.Ready(startup); err != nil {
 		return err
@@ -125,7 +128,11 @@ func serve(ctx context.Context) error {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 8)
+	workers := 7
+	if archivePool != nil {
+		workers++
+	}
+	workersDone := make(chan error, workers)
 	go func() { workersDone <- application.NewSagaWorker(drafts, inbox, quoteClient).Run(workerCtx) }()
 	go func() { workersDone <- reconciler.Run(workerCtx, 250*time.Millisecond) }()
 	go func() {
@@ -135,13 +142,12 @@ func serve(ctx context.Context) error {
 	go func() { workersDone <- drafts.RunExpiry(workerCtx, 250*time.Millisecond) }()
 	go func() { workersDone <- workflow.RunKitchenAlerts(workerCtx, store, stallTarget) }()
 	go func() { workersDone <- messaging.NewPublisher(store, kafka).Run(workerCtx) }()
-	archive := application.NewArchive(repository.New(archivePool))
-	go func() {
-		workersDone <- messaging.NewArchiveConsumer(strings.Split(brokers, ","), messaging.ArchiveGroup, archive).Run(workerCtx)
-	}()
+	if archivePool != nil {
+		go func() { workersDone <- consumeArchive(workerCtx, brokers, archivePool) }()
+	}
 	defer func() {
 		stopWorkers()
-		for range 8 {
+		for range workers {
 			if err := <-workersDone; err != nil {
 				slog.Error("order worker stopped")
 			}
