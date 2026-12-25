@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -45,6 +46,63 @@ func (q *Queries) DueCase(ctx context.Context) (KitchenDiagnostic, error) {
 		&i.ResolvedAt,
 	)
 	return i, err
+}
+
+const kitchenRecoveryCases = `-- name: KitchenRecoveryCases :many
+SELECT order_id, disposition, fingerprint FROM kitchen_diagnostics
+WHERE event_id=$1 AND disposition IN ('PENDING','QUARANTINED')
+`
+
+type KitchenRecoveryCasesRow struct {
+	OrderID     pgtype.Text
+	Disposition string
+	Fingerprint []byte
+}
+
+func (q *Queries) KitchenRecoveryCases(ctx context.Context, eventID pgtype.Text) ([]KitchenRecoveryCasesRow, error) {
+	rows, err := q.db.Query(ctx, kitchenRecoveryCases, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KitchenRecoveryCasesRow
+	for rows.Next() {
+		var i KitchenRecoveryCasesRow
+		if err := rows.Scan(&i.OrderID, &i.Disposition, &i.Fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ticketOutcomes = `-- name: TicketOutcomes :many
+SELECT event_bytes FROM outbox_events
+WHERE aggregate_kind='ticket' AND aggregate_id=$1
+ORDER BY aggregate_version,ordinal
+`
+
+func (q *Queries) TicketOutcomes(ctx context.Context, aggregateID uuid.UUID) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, ticketOutcomes, aggregateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var event_bytes []byte
+		if err := rows.Scan(&event_bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, event_bytes)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateCase = `-- name: UpdateCase :execrows

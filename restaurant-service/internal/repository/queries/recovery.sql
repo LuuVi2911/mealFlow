@@ -16,3 +16,11 @@ WITH waiting AS (
 )
 UPDATE kitchen_diagnostics d SET next_attempt_at=clock_timestamp()
 FROM waiting w WHERE (d.topic,d.partition,d.offset_no)=(w.topic,w.partition,w.offset_no);
+-- name: KitchenRecoveryCases :many
+SELECT order_id, disposition, fingerprint FROM kitchen_diagnostics
+WHERE event_id=$1 AND disposition IN ('PENDING','QUARANTINED');
+
+-- name: TicketOutcomes :many
+SELECT event_bytes FROM outbox_events
+WHERE aggregate_kind='ticket' AND aggregate_id=$1
+ORDER BY aggregate_version,ordinal;
