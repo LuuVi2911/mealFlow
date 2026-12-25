@@ -373,7 +373,23 @@ func AppendOutbox(ctx context.Context, q *db.Queries, state domain.State, at tim
 	if _, _, err := events.Decode(raw); err != nil {
 		return fmt.Errorf("validate order event: %w", err)
 	}
-	return q.InsertOutbox(ctx, db.InsertOutboxParams{EventID: id, Topic: events.OrderTopic, PartitionKey: envelope.PartitionKey, AggregateID: state.ID, AggregateVersion: state.Version, Ordinal: ordinal, EventBytes: raw})
+	if err := q.InsertOutbox(ctx, db.InsertOutboxParams{EventID: id, Topic: events.OrderTopic, PartitionKey: envelope.PartitionKey, AggregateID: state.ID, AggregateVersion: state.Version, Ordinal: ordinal, EventBytes: raw}); err != nil {
+		return err
+	}
+	var step string
+	switch kind {
+	case domain.RestaurantRequested:
+		step = "TICKET"
+	case domain.DeliveryRequested:
+		step = "DISPATCH"
+	case domain.PickupAuthorized:
+		step = "PICKUP"
+	case domain.KitchenCancellationRequested:
+		step = "CANCELLATION"
+	default:
+		return nil
+	}
+	return q.OpenSagaStep(ctx, db.OpenSagaStepParams{OrderID: state.ID, Step: step, RequestEventID: id, NextCheckAt: repository.Timestamp(at.Add(30 * time.Second))})
 }
 
 func appendDraftEvents(ctx context.Context, q *db.Queries, state domain.State, at time.Time, cause, reason string, kinds []domain.EventType) error {

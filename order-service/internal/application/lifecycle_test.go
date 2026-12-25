@@ -325,11 +325,19 @@ func TestOrderLifecycleReplay(t *testing.T) {
 	send(events.DeliveryTopic, failure)
 	assertState(pre, "DELIVERY_FAILED", "ACCEPTED", "FAILED", 0)
 	cancelEvent := findEvent(pre.order, "order.kitchen-cancellation-requested")
+	var outstanding int
+	if err := database.Runtime.QueryRow(ctx, `SELECT count(*) FROM order_saga WHERE order_id=$1 AND state='WAITING'`, pre.order).Scan(&outstanding); err != nil || outstanding != 1 {
+		t.Fatalf("expected only cancellation outstanding: %d %v", outstanding, err)
+	}
 	send(events.RestaurantTopic, kitchen(pre, "restaurant.food-ready", 4))
 	assertState(pre, "DELIVERY_FAILED", "ACCEPTED", "FAILED", 0)
 	ack := envelope(pre, "restaurant.ticket-cancelled", "restaurant-service", pre.ticket, 5, cancelEvent, map[string]any{"ticketId": pre.ticket, "restaurantId": pre.restaurant, "ticketVersion": 5, "reason": "NO_DRIVER"})
 	send(events.RestaurantTopic, ack)
 	assertState(pre, "DELIVERY_FAILED", "CANCELLED", "FAILED", 0)
+	var resolved bool
+	if err := database.Runtime.QueryRow(ctx, `SELECT state='RESOLVED' AND resolution_event_id=$2 FROM order_saga WHERE order_id=$1 AND request_event_id=$3 AND step='CANCELLATION'`, pre.order, ack.EventID, cancelEvent).Scan(&resolved); err != nil || !resolved {
+		t.Fatalf("cancellation acknowledgement missing: %v", err)
+	}
 	// After pickup, fail only after its missing predecessor arrives. No kitchen
 	// cancellation, one review record, never another grant or popularity event.
 	post := second
@@ -340,6 +348,9 @@ func TestOrderLifecycleReplay(t *testing.T) {
 	send(events.DeliveryTopic, progress(post, "delivery.order-picked-up", 3, postGrant))
 	replay()
 	assertState(post, "DELIVERY_FAILED", "READY", "FAILED", 1)
+	if err := database.Runtime.QueryRow(ctx, `SELECT count(*) FROM order_saga WHERE order_id=$1 AND state='WAITING'`, post.order).Scan(&outstanding); err != nil || outstanding != 0 {
+		t.Fatalf("post-pickup recovery work: %d %v", outstanding, err)
+	}
 	var reviews, cancels, delivered int
 	if err := database.Runtime.QueryRow(ctx, `SELECT (SELECT count(*) FROM order_reviews WHERE order_id=$1),(SELECT count(*) FROM outbox_events WHERE aggregate_id=$1 AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.kitchen-cancellation-requested'),(SELECT count(*) FROM outbox_events WHERE aggregate_id=$1 AND convert_from(event_bytes,'UTF8')::jsonb->>'eventType'='order.delivered')`, post.order).Scan(&reviews, &cancels, &delivered); err != nil || reviews != 1 || cancels != 0 || delivered != 0 {
 		t.Fatalf("post failure %d %d %d %v", reviews, cancels, delivered, err)

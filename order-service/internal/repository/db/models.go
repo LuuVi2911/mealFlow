@@ -177,6 +177,21 @@ type OrderReview struct {
 	RecordedAt   pgtype.Timestamptz
 }
 
+type OrderSaga struct {
+	OrderID           uuid.UUID
+	Step              string
+	RequestEventID    uuid.UUID
+	Participant       pgtype.Text
+	ExpectedTypes     []string
+	State             string
+	Deadline          pgtype.Timestamptz
+	NextCheckAt       pgtype.Timestamptz
+	Attempts          int32
+	LeaseToken        pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+	ResolutionEventID pgtype.Text
+}
+
 type OrderSnapshot struct {
 	OrderID              uuid.UUID
 	QuoteID              uuid.UUID
