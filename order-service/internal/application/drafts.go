@@ -1,12 +1,15 @@
 package application
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
@@ -38,9 +41,10 @@ func NewDrafts(store *repository.Store, clock Clock) *Drafts {
 }
 
 type RequestIdentity struct {
-	CustomerID    uuid.UUID
-	RequestID     string
-	CorrelationID string
+	CustomerID     uuid.UUID
+	RequestID      string
+	CorrelationID  string
+	IdempotencyKey string
 }
 
 func (s *Drafts) Create(ctx context.Context, actor RequestIdentity, data domain.DraftData) (domain.DraftView, error) {
@@ -48,7 +52,36 @@ func (s *Drafts) Create(ctx context.Context, actor RequestIdentity, data domain.
 		return domain.DraftView{}, err
 	}
 	var result domain.DraftView
+	const operation = "create_draft"
+	key := db.GetCommandResultParams{ActorID: actor.CustomerID, Operation: operation, IdempotencyKey: actor.IdempotencyKey}
+	var fingerprint [sha256.Size]byte
+	if key.IdempotencyKey != "" {
+		raw, err := json.Marshal(struct {
+			Method, Operation string
+			domain.DraftData
+		}{http.MethodPost, operation, data})
+		if err != nil {
+			return result, err
+		}
+		fingerprint = sha256.Sum256(raw)
+	}
+	replay := func(q *db.Queries) error {
+		saved, err := q.GetCommandResult(ctx, key)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(saved.Fingerprint, fingerprint[:]) {
+			return domain.ErrIdempotencyConflict
+		}
+		result = domain.DraftView{}
+		return json.Unmarshal(saved.ResponseBytes, &result)
+	}
 	err := s.store.WithTx(ctx, func(q *db.Queries) error {
+		if key.IdempotencyKey != "" {
+			if err := replay(q); !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		at, err := s.clock(ctx, q)
 		if err != nil {
 			return err
@@ -72,8 +105,27 @@ func (s *Drafts) Create(ctx context.Context, actor RequestIdentity, data domain.
 			return err
 		}
 		result = domain.DraftView{OrderSummary: summary(row), DraftData: data}
-		return appendDraftEvents(ctx, q, repository.State(row), at, actor.RequestID, "", []domain.EventType{domain.ProgressUpdated})
+		err = appendDraftEvents(ctx, q, repository.State(row), at, actor.RequestID, "", []domain.EventType{domain.ProgressUpdated})
+		if err != nil || key.IdempotencyKey == "" {
+			return err
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		_, err = q.InsertCommandResult(ctx, db.InsertCommandResultParams{
+			ActorID: key.ActorID, Operation: operation, IdempotencyKey: key.IdempotencyKey,
+			OrderID: id, Fingerprint: fingerprint[:], ResponseStatus: http.StatusCreated, ResponseBytes: raw,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errCommandClaimLost
+		}
+		return err
 	})
+	if errors.Is(err, errCommandClaimLost) {
+		// The losing insert must roll back before reading the winner's response.
+		err = s.store.ReadSnapshot(ctx, replay)
+	}
 	return result, err
 }
 

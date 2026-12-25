@@ -190,6 +190,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	actor.IdempotencyKey, ok = idempotencyKey(w, r, true)
+	if !ok {
+		return
+	}
 	var data *domain.DraftData
 	if !decodeJSON(w, r, &data) {
 		return
