@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/payment-service/internal/domain"
@@ -40,7 +41,8 @@ func (s *Decisions) Consume(ctx context.Context, record domain.BrokerRecord) err
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
-	return s.store.WithTx(ctx, func(q *db.Queries) error {
+	return s.store.WithTransaction(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
 		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{EventID: event.EventID, Fingerprint: fingerprint[:]})
 		if errors.Is(err, pgx.ErrNoRows) {
 			receipt, err := q.GetReceipt(ctx, event.EventID)
@@ -55,18 +57,22 @@ func (s *Decisions) Consume(ctx context.Context, record domain.BrokerRecord) err
 		if err != nil {
 			return err
 		}
-		return s.decide(ctx, q, record, event)
+		result, err := s.attempt(ctx, tx, event)
+		if err != nil || result == "APPLIED" || result == "SATISFIED" {
+			return err
+		}
+		return diagnose(ctx, q, record, result)
 	})
 }
 
-func (s *Decisions) decide(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func (s *Decisions) decide(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	orderID, err := uuid.Parse(event.OrderID)
 	if err != nil || orderID == uuid.Nil {
-		return diagnose(ctx, q, record, "INVALID_ORDER_ID")
+		return decisionResult("INVALID_ORDER_ID")
 	}
 	var request domain.PaymentRequest
 	if err := json.Unmarshal(event.Payload, &request); err != nil || !request.Valid() {
-		return diagnose(ctx, q, record, "INVALID_PAYMENT_REQUEST")
+		return decisionResult("INVALID_PAYMENT_REQUEST")
 	}
 	at, err := q.DatabaseClock(ctx)
 	if err != nil {
@@ -74,7 +80,7 @@ func (s *Decisions) decide(ctx context.Context, q *db.Queries, record domain.Bro
 	}
 	payment, err := q.ClaimPayment(ctx, db.ClaimPaymentParams{ID: uuid.New(), OrderID: orderID, AttemptID: request.AttemptID, CorrelationID: event.CorrelationID, CreatedAt: at})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return checkExisting(ctx, q, record, event, orderID, request)
+		return checkExisting(ctx, q, event, orderID, request)
 	}
 	if err != nil {
 		return err
@@ -83,7 +89,7 @@ func (s *Decisions) decide(ctx context.Context, q *db.Queries, record domain.Bro
 	return persistDecision(ctx, q, payment, event, request, decision)
 }
 
-func checkExisting(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope, orderID uuid.UUID, request domain.PaymentRequest) error {
+func checkExisting(ctx context.Context, q *db.Queries, event events.Envelope, orderID uuid.UUID, request domain.PaymentRequest) error {
 	// A uniqueness conflict waits for the winner's transaction. The next
 	// READ COMMITTED statement sees the immutable payment and attempt together.
 	existing, err := q.FindPaymentIdentities(ctx, db.FindPaymentIdentitiesParams{OrderID: orderID, AttemptID: request.AttemptID})
@@ -91,16 +97,16 @@ func checkExisting(ctx context.Context, q *db.Queries, record domain.BrokerRecor
 		return err
 	}
 	if len(existing) != 1 || existing[0].OrderID != orderID || existing[0].AttemptID != request.AttemptID || existing[0].CorrelationID != event.CorrelationID {
-		return diagnose(ctx, q, record, "PAYMENT_IDENTITY_CONFLICT")
+		return decisionResult("PAYMENT_IDENTITY_CONFLICT")
 	}
 	attempt, err := q.GetPaymentAttempt(ctx, existing[0].ID)
 	if err != nil {
 		return fmt.Errorf("load committed payment attempt: %w", err)
 	}
 	if attempt.AmountMinor != request.AmountMinor || attempt.Currency != request.Currency {
-		return diagnose(ctx, q, record, "PAYMENT_TERMS_MISMATCH")
+		return decisionResult("PAYMENT_TERMS_MISMATCH")
 	}
-	return nil
+	return decisionResult("SATISFIED")
 }
 
 func persistDecision(ctx context.Context, q *db.Queries, payment db.Payment, requestEvent events.Envelope, request domain.PaymentRequest, decision domain.Decision) error {
@@ -138,12 +144,14 @@ func persistDecision(ctx context.Context, q *db.Queries, payment db.Payment, req
 
 func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, reason string) error {
 	var identity struct {
-		EventID string `json:"eventId"`
-		OrderID string `json:"orderId"`
+		CorrelationID string `json:"correlationId"`
+		EventID       string `json:"eventId"`
+		OrderID       string `json:"orderId"`
 	}
 	if err := json.Unmarshal(record.Value, &identity); err != nil {
 		identity.EventID = ""
 		identity.OrderID = ""
+		identity.CorrelationID = ""
 	}
 	headers := record.Headers
 	if headers == nil {
@@ -157,5 +165,17 @@ func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, re
 	if value == nil {
 		value = []byte{}
 	}
-	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: rawHeaders, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
+	disposition := "QUARANTINED"
+	var next time.Time
+	if reason == "RETRYABLE_HANDLER" {
+		disposition = "PENDING"
+		at, err := q.DatabaseClock(ctx)
+		if err != nil {
+			return err
+		}
+		next = retryAt(at.Time, 1)
+	}
+	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{
+		CorrelationID: repository.NullableText(identity.CorrelationID), Disposition: disposition, NextAttemptAt: repository.Timestamp(next),
+		Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: rawHeaders, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
 }

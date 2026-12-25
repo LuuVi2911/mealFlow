@@ -19,3 +19,11 @@ for test in TestRetryWindow TestInboxMigration TestDeferredEvent TestOrderLifecy
     grep -q "^--- PASS: $test " <<< "$output"
     if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
 done
+cd ../payment-service
+output=$(go test -count=1 -v -run '^TestPaymentRedrive$' ./cmd/payment-service 2>&1) || {
+    printf '%s\n' "$output" >&2
+    exit 1
+}
+grep -E '^--- PASS: TestPaymentRedrive |poison offset' <<< "$output"
+grep -q '^--- PASS: TestPaymentRedrive ' <<< "$output"
+if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi

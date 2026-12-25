@@ -27,5 +27,5 @@ INSERT INTO outbox_events(event_id,topic,partition_key,aggregate_id,order_id,agg
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8);
 
 -- name: InsertDiagnostic :exec
-INSERT INTO payment_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(topic,partition,offset_no) DO NOTHING;
+INSERT INTO payment_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp,correlation_id,disposition,next_attempt_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(topic,partition,offset_no) DO NOTHING;
