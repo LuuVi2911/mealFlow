@@ -78,8 +78,8 @@ func (q *Queries) InsertDeliveryJob(ctx context.Context, arg InsertDeliveryJobPa
 }
 
 const insertDiagnostic = `-- name: InsertDiagnostic :exec
-INSERT INTO notification_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(topic,partition,offset_no) DO NOTHING
+INSERT INTO notification_diagnostics(topic,partition,offset_no,event_id,order_id,reason,event_key,event_bytes,event_headers,broker_timestamp,correlation_id,disposition,next_attempt_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(topic,partition,offset_no) DO NOTHING
 `
 
 type InsertDiagnosticParams struct {
@@ -93,6 +93,9 @@ type InsertDiagnosticParams struct {
 	EventBytes      []byte
 	EventHeaders    []byte
 	BrokerTimestamp pgtype.Timestamptz
+	CorrelationID   pgtype.Text
+	Disposition     string
+	NextAttemptAt   pgtype.Timestamptz
 }
 
 func (q *Queries) InsertDiagnostic(ctx context.Context, arg InsertDiagnosticParams) error {
@@ -107,6 +110,9 @@ func (q *Queries) InsertDiagnostic(ctx context.Context, arg InsertDiagnosticPara
 		arg.EventBytes,
 		arg.EventHeaders,
 		arg.BrokerTimestamp,
+		arg.CorrelationID,
+		arg.Disposition,
+		arg.NextAttemptAt,
 	)
 	return err
 }

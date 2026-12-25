@@ -99,15 +99,16 @@ func serve(ctx context.Context) error {
 	defer listener.Close()
 	server := &http.Server{Handler: router, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stop := context.WithCancel(ctx)
-	workers := make(chan error, 3)
+	workers := make(chan error, 4)
 	go func() {
 		workers <- messaging.RunNotification(workerCtx, brokers, []string{events.OrderTopic, events.RestaurantTopic, events.DeliveryTopic}, inbox.Consume)
 	}()
+	go func() { workers <- inbox.RunRecovery(workerCtx) }()
 	go func() { workers <- messaging.NewPublisher(store, producer).Run(workerCtx) }()
 	go func() { workers <- sender.Run(workerCtx) }()
 	defer func() {
 		stop()
-		for range 3 {
+		for range 4 {
 			if err := <-workers; err != nil {
 				slog.Error("notification worker stopped")
 			}

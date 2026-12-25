@@ -51,7 +51,8 @@ func (n *Notifications) Consume(ctx context.Context, record domain.BrokerRecord)
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
-	return n.store.WithTx(ctx, func(q *db.Queries) error {
+	return n.store.WithTransaction(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
 		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{EventID: event.EventID, Fingerprint: fingerprint[:]})
 		if errors.Is(err, pgx.ErrNoRows) {
 			receipt, err := q.GetReceipt(ctx, event.EventID)
@@ -66,39 +67,47 @@ func (n *Notifications) Consume(ctx context.Context, record domain.BrokerRecord)
 		if err != nil {
 			return err
 		}
-		orderID, err := uuid.Parse(event.OrderID)
-		recipient, valid := domain.Recipient(event)
-		if err != nil || orderID == uuid.Nil || !valid {
-			return diagnose(ctx, q, record, "INVALID_NOTIFICATION_SOURCE")
-		}
-		cursor, err := q.AllocateCursor(ctx, recipient)
-		if err != nil {
+		result, err := n.attempt(ctx, tx, event)
+		if err != nil || result == "APPLIED" {
 			return err
 		}
-		streamVisible := true
-		var orderVersion pgtype.Int8
-		if event.EventType == "order.progress-updated" {
-			orderVersion = pgtype.Int8{Int64: event.AggregateVersion, Valid: true}
-			_, err := q.AdvanceOrderVersion(ctx, db.AdvanceOrderVersionParams{RecipientID: recipient, OrderID: orderID, LastVersion: event.AggregateVersion})
-			if errors.Is(err, pgx.ErrNoRows) {
-				streamVisible = false
-			} else if err != nil {
-				return err
-			}
-		}
-		now, err := n.clock(ctx, q)
-		if err != nil {
-			return err
-		}
-		row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: orderID, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now), OrderVersion: orderVersion, StreamVisible: streamVisible})
-		if err != nil {
-			return err
-		}
-		if err := q.InsertDeliveryJob(ctx, db.InsertDeliveryJobParams{ID: uuid.New(), NotificationID: row.ID, NextAttemptAt: repository.Timestamp(now)}); err != nil {
-			return err
-		}
-		return appendNotificationEvent(ctx, q, row, "notification.created", "CREATED", 1, now)
+		return diagnose(ctx, q, record, result)
 	})
+}
+
+func (n *Notifications) create(ctx context.Context, q *db.Queries, event events.Envelope) error {
+	orderID, err := uuid.Parse(event.OrderID)
+	recipient, valid := domain.Recipient(event)
+	if err != nil || orderID == uuid.Nil || !valid {
+		return decisionResult("INVALID_NOTIFICATION_SOURCE")
+	}
+	cursor, err := q.AllocateCursor(ctx, recipient)
+	if err != nil {
+		return err
+	}
+	streamVisible := true
+	var orderVersion pgtype.Int8
+	if event.EventType == "order.progress-updated" {
+		orderVersion = pgtype.Int8{Int64: event.AggregateVersion, Valid: true}
+		_, err := q.AdvanceOrderVersion(ctx, db.AdvanceOrderVersionParams{RecipientID: recipient, OrderID: orderID, LastVersion: event.AggregateVersion})
+		if errors.Is(err, pgx.ErrNoRows) {
+			streamVisible = false
+		} else if err != nil {
+			return err
+		}
+	}
+	now, err := n.clock(ctx, q)
+	if err != nil {
+		return err
+	}
+	row, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: uuid.New(), SourceEventID: event.EventID, RecipientID: recipient, Cursor: cursor, OrderID: orderID, SourceType: event.EventType, CorrelationID: event.CorrelationID, Payload: event.Payload, CreatedAt: repository.Timestamp(now), OrderVersion: orderVersion, StreamVisible: streamVisible})
+	if err != nil {
+		return err
+	}
+	if err := q.InsertDeliveryJob(ctx, db.InsertDeliveryJobParams{ID: uuid.New(), NotificationID: row.ID, NextAttemptAt: repository.Timestamp(now)}); err != nil {
+		return err
+	}
+	return appendNotificationEvent(ctx, q, row, "notification.created", "CREATED", 1, now)
 }
 
 func appendNotificationEvent(ctx context.Context, q *db.Queries, row db.Notification, kind, result string, version int64, now time.Time) error {
@@ -168,19 +177,22 @@ func view(row db.Notification) domain.NotificationView {
 }
 
 func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, reason string) error {
+
 	var identity struct {
-		EventID string `json:"eventId"`
-		OrderID string `json:"orderId"`
+		CorrelationID string `json:"correlationId"`
+		EventID       string `json:"eventId"`
+		OrderID       string `json:"orderId"`
 	}
 	if err := json.Unmarshal(record.Value, &identity); err != nil {
 		identity.EventID = ""
 		identity.OrderID = ""
+		identity.CorrelationID = ""
 	}
 	headers := record.Headers
 	if headers == nil {
 		headers = []domain.BrokerHeader{}
 	}
-	raw, err := json.Marshal(headers)
+	rawHeaders, err := json.Marshal(headers)
 	if err != nil {
 		return err
 	}
@@ -188,5 +200,17 @@ func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, re
 	if value == nil {
 		value = []byte{}
 	}
-	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: raw, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
+	disposition := "QUARANTINED"
+	var next time.Time
+	if reason == "RETRYABLE_HANDLER" {
+		disposition = "PENDING"
+		at, err := q.DatabaseClock(ctx)
+		if err != nil {
+			return err
+		}
+		next = retryAt(at.Time, 1)
+	}
+	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{
+		CorrelationID: repository.NullableText(identity.CorrelationID), Disposition: disposition, NextAttemptAt: repository.Timestamp(next),
+		Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: rawHeaders, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
 }
