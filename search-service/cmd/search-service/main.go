@@ -140,7 +140,8 @@ func serve(ctx context.Context) error {
 	defer listener.Close()
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stop := context.WithCancel(ctx)
-	workers := make(chan error, 1)
+	workers := make(chan error, 2)
+	go func() { workers <- catalog.RunRecovery(workerCtx) }()
 	indexingDone := make(chan struct{})
 	go func() { defer close(indexingDone); indexer.Run(workerCtx) }()
 	go func() {
@@ -149,8 +150,10 @@ func serve(ctx context.Context) error {
 	defer func() {
 		stop()
 		<-indexingDone
-		if err := <-workers; err != nil {
-			slog.Error("search worker stopped")
+		for range 2 {
+			if err := <-workers; err != nil {
+				slog.Error("search worker stopped")
+			}
 		}
 	}()
 	done := make(chan error, 1)

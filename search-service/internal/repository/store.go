@@ -59,3 +59,7 @@ func (s *Store) WithRebuildSession(ctx context.Context, run func(*db.Queries) er
 	}
 	return run(q)
 }
+
+func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) error {
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, apply)
+}
