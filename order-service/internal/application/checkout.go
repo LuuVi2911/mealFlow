@@ -17,7 +17,7 @@ import (
 
 const checkoutOperation = "checkout"
 
-var errCommandClaimLost = errors.New("checkout command result already exists")
+var errCommandClaimLost = errors.New("command result already exists")
 
 type CheckoutResult struct {
 	Status int
