@@ -22,7 +22,7 @@ func TestEventFixtures(t *testing.T) {
 		"delivery.driver-assigned":       "order-service", "order.pickup-authorized": "delivery-service",
 		"delivery.order-picked-up": "order-service", "delivery.started": "order-service", "delivery.completed": "order-service", "delivery.failed": "order-service",
 		"order.kitchen-cancellation-requested": "restaurant-service", "order.progress-updated": "notification-service",
-		"order.delivered": "search-service", "notification.created": "archive", "notification.delivery-succeeded": "archive", "notification.delivery-failed": "archive",
+		"order.view-updated": "order-query-service", "order.delivered": "search-service", "notification.created": "archive", "notification.delivery-succeeded": "archive", "notification.delivery-failed": "archive",
 	}
 
 	topics := map[string]bool{}
@@ -56,6 +56,11 @@ func TestEventFixtures(t *testing.T) {
 				requireInvalid(t, value)
 				payload["status"] = "AVAILABLE"
 			}
+			if eventType == "order.view-updated" {
+				value["aggregateId"] = "wrong-order"
+				requireInvalid(t, value)
+				value["aggregateId"] = envelope.AggregateID
+			}
 			value["eventId"] = ""
 			requireInvalid(t, value)
 			delete(value, "eventId")
@@ -80,7 +85,7 @@ func TestEventFixtures(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"order.restaurant-requested", "delivery.offer-created"} {
+	for _, name := range []string{"order.restaurant-requested", "delivery.offer-created", "order.view-updated"} {
 		raw, err := os.ReadFile(filepath.Join("fixtures", name+".json"))
 		if err != nil {
 			t.Fatal(err)

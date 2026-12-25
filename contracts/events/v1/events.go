@@ -126,7 +126,8 @@ func Decode(raw []byte) (Envelope, Route, error) {
 	}
 	fields := payload.(map[string]any) // All compiled payload schemas require an object.
 	if definition.OrderRelated {
-		if envelope.OrderID == "" || envelope.OrderID != envelope.PartitionKey {
+		if envelope.OrderID == "" || envelope.OrderID != envelope.PartitionKey ||
+			(envelope.EventType == "order.view-updated" && envelope.AggregateID != envelope.OrderID) {
 			return Envelope{}, Route{}, errors.New("order event must be keyed by its order ID")
 		}
 	} else if envelope.OrderID != "" || envelope.PartitionKey != fields[definition.KeyField] {

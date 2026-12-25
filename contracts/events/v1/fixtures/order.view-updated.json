@@ -1,0 +1,21 @@
+{
+  "eventId": "fixture-view-1",
+  "eventType": "order.view-updated",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:00:00Z",
+  "producer": "order-service",
+  "aggregateId": "00000000-0000-4000-8000-000000000001",
+  "aggregateVersion": 1,
+  "orderId": "00000000-0000-4000-8000-000000000001",
+  "partitionKey": "00000000-0000-4000-8000-000000000001",
+  "correlationId": "fixture-order",
+  "causationId": "fixture-create",
+  "payload": {
+    "customerId": "00000000-0000-4000-8000-000000000002",
+    "createdAt": "2026-12-18T12:00:00Z",
+    "expiresAt": "2026-12-18T12:05:00Z",
+    "status": "DRAFT",
+    "cause": "create",
+    "occurredAt": "2026-12-18T12:00:00Z"
+  }
+}

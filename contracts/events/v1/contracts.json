@@ -1084,6 +1084,66 @@
       "additionalProperties": false
     }
   },
+  "order.view-updated": {
+    "producer": "order-service",
+    "topic": "mealflow.order.events.v1",
+    "consumer": "order-query-service",
+    "orderRelated": true,
+    "keyField": "",
+    "aggregateField": "",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kitchenStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cause": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "customerId",
+        "createdAt",
+        "expiresAt",
+        "status",
+        "cause",
+        "occurredAt"
+      ],
+      "additionalProperties": false
+    }
+  },
   "order.progress-updated": {
     "producer": "order-service",
     "topic": "mealflow.order.events.v1",
