@@ -35,7 +35,8 @@ func (c *Catalog) Consume(ctx context.Context, record domain.BrokerRecord) error
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
-	return c.store.WithTx(ctx, func(q *db.Queries) error {
+	return c.store.WithTransaction(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
 		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{EventID: event.EventID, Fingerprint: fingerprint[:]})
 		if errors.Is(err, pgx.ErrNoRows) {
 			receipt, err := q.GetReceipt(ctx, event.EventID)
@@ -50,24 +51,32 @@ func (c *Catalog) Consume(ctx context.Context, record domain.BrokerRecord) error
 		if err != nil {
 			return err
 		}
-		// Shared transaction lock permits concurrent projection writers but
-		// prevents changes during a rebuild's final alias cutover.
-		if err := q.LockProjectionWriters(ctx); err != nil {
+		result, err := c.attempt(ctx, tx, event)
+		if err != nil || result == "APPLIED" || result == "SATISFIED" {
 			return err
 		}
-		// The shared projection clock serializes commit order across replicas and
-		// gives a rebuild a durable watermark. No Elasticsearch I/O occurs here.
-		if _, err := q.LockProjectionClock(ctx); err != nil {
-			return err
-		}
-		if event.EventType == "order.delivered" {
-			return applyDelivered(ctx, q, record, event)
-		}
-		if event.EventType == "restaurant.profile-updated" {
-			return applyRestaurant(ctx, q, record, event)
-		}
-		return applyFood(ctx, q, record, event)
+		return diagnose(ctx, q, record, result)
 	})
+}
+
+func project(ctx context.Context, q *db.Queries, event events.Envelope) error {
+	// Shared transaction lock permits concurrent projection writers but
+	// prevents changes during a rebuild's final alias cutover.
+	if err := q.LockProjectionWriters(ctx); err != nil {
+		return err
+	}
+	// The shared projection clock serializes commit order across replicas and
+	// gives a rebuild a durable watermark. No Elasticsearch I/O occurs here.
+	if _, err := q.LockProjectionClock(ctx); err != nil {
+		return err
+	}
+	if event.EventType == "order.delivered" {
+		return applyDelivered(ctx, q, event)
+	}
+	if event.EventType == "restaurant.profile-updated" {
+		return applyRestaurant(ctx, q, event)
+	}
+	return applyFood(ctx, q, event)
 }
 
 func canonicalDigest(value any) ([]byte, error) {
@@ -79,10 +88,10 @@ func canonicalDigest(value any) ([]byte, error) {
 	return digest[:], nil
 }
 
-func applyRestaurant(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func applyRestaurant(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	var p domain.RestaurantFact
 	if err := json.Unmarshal(event.Payload, &p); err != nil || p.RestaurantID == uuid.Nil || p.SourceVersion != event.AggregateVersion {
-		return diagnose(ctx, q, record, "INVALID_RESTAURANT_FACT")
+		return decisionResult("INVALID_RESTAURANT_FACT")
 	}
 	digest, err := canonicalDigest(p)
 	if err != nil {
@@ -100,7 +109,7 @@ func applyRestaurant(ctx context.Context, q *db.Queries, record domain.BrokerRec
 	}
 	if p.SourceVersion == before.SourceVersion {
 		if !bytes.Equal(before.SourceFingerprint, digest) {
-			return diagnose(ctx, q, record, "RESTAURANT_VERSION_CONFLICT")
+			return decisionResult("RESTAURANT_VERSION_CONFLICT")
 		}
 		return nil
 	}
@@ -128,10 +137,10 @@ func applyRestaurant(ctx context.Context, q *db.Queries, record domain.BrokerRec
 	return nil
 }
 
-func applyFood(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func applyFood(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	var p domain.FoodFact
 	if err := json.Unmarshal(event.Payload, &p); err != nil || !p.Valid() || p.SourceVersion != event.AggregateVersion || p.Archived != (event.EventType == "food-item.archived") {
-		return diagnose(ctx, q, record, "INVALID_FOOD_FACT")
+		return decisionResult("INVALID_FOOD_FACT")
 	}
 	digest, err := canonicalDigest(p)
 	if err != nil {
@@ -140,14 +149,14 @@ func applyFood(ctx context.Context, q *db.Queries, record domain.BrokerRecord, e
 	before, err := q.GetFoodProjection(ctx, p.FoodID)
 	if err == nil {
 		if before.RestaurantID != p.RestaurantID {
-			return diagnose(ctx, q, record, "FOOD_RESTAURANT_MISMATCH")
+			return decisionResult("FOOD_RESTAURANT_MISMATCH")
 		}
 		if p.SourceVersion < before.SourceVersion {
 			return nil
 		}
 		if p.SourceVersion == before.SourceVersion {
 			if !bytes.Equal(before.SourceFingerprint, digest) {
-				return diagnose(ctx, q, record, "FOOD_VERSION_CONFLICT")
+				return decisionResult("FOOD_VERSION_CONFLICT")
 			}
 			return nil
 		}
@@ -194,19 +203,22 @@ func enqueueDocument(ctx context.Context, q *db.Queries, food db.FoodProjection,
 }
 
 func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, reason string) error {
+
 	var identity struct {
-		EventID string `json:"eventId"`
-		OrderID string `json:"orderId"`
+		CorrelationID string `json:"correlationId"`
+		EventID       string `json:"eventId"`
+		OrderID       string `json:"orderId"`
 	}
 	if err := json.Unmarshal(record.Value, &identity); err != nil {
 		identity.EventID = ""
 		identity.OrderID = ""
+		identity.CorrelationID = ""
 	}
 	headers := record.Headers
 	if headers == nil {
 		headers = []domain.BrokerHeader{}
 	}
-	raw, err := json.Marshal(headers)
+	rawHeaders, err := json.Marshal(headers)
 	if err != nil {
 		return err
 	}
@@ -214,5 +226,17 @@ func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, re
 	if value == nil {
 		value = []byte{}
 	}
-	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: raw, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
+	disposition := "QUARANTINED"
+	var next time.Time
+	if reason == "RETRYABLE_HANDLER" {
+		disposition = "PENDING"
+		at, err := q.DatabaseClock(ctx)
+		if err != nil {
+			return err
+		}
+		next = retryAt(at.Time, 1)
+	}
+	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{
+		CorrelationID: repository.NullableText(identity.CorrelationID), Disposition: disposition, NextAttemptAt: repository.Timestamp(next),
+		Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: rawHeaders, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
 }

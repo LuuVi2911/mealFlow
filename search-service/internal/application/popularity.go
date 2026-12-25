@@ -8,7 +8,7 @@ import (
 	"math"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
-	"github.com/LuuVi2911/mealFlow/search-service/internal/domain"
+
 	"github.com/LuuVi2911/mealFlow/search-service/internal/repository/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -28,16 +28,16 @@ type popularityChange struct {
 	projected bool
 }
 
-func applyDelivered(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func applyDelivered(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	var fact deliveredFact
 	if err := json.Unmarshal(event.Payload, &fact); err != nil || fact.RestaurantID == uuid.Nil ||
 		event.OrderID == "" || event.AggregateID != event.OrderID || len(fact.Items) == 0 {
-		return diagnose(ctx, q, record, "INVALID_DELIVERED_FACT")
+		return decisionResult("INVALID_DELIVERED_FACT")
 	}
 	quantities := make(map[uuid.UUID]int64, len(fact.Items))
 	for _, item := range fact.Items {
 		if item.FoodID == uuid.Nil || item.Quantity < 1 || quantities[item.FoodID] > math.MaxInt64-item.Quantity {
-			return diagnose(ctx, q, record, "INVALID_DELIVERED_QUANTITY")
+			return decisionResult("INVALID_DELIVERED_QUANTITY")
 		}
 		quantities[item.FoodID] += item.Quantity
 	}
@@ -51,9 +51,9 @@ func applyDelivered(ctx context.Context, q *db.Queries, record domain.BrokerReco
 	before, err := q.GetDeliveredOrder(ctx, event.OrderID)
 	if err == nil {
 		if !bytes.Equal(before.Fingerprint, digest) {
-			return diagnose(ctx, q, record, "DELIVERED_ORDER_CONFLICT")
+			return decisionResult("DELIVERED_ORDER_CONFLICT")
 		}
-		return nil
+		return decisionResult("SATISFIED")
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -70,14 +70,14 @@ func applyDelivered(ctx context.Context, q *db.Queries, record domain.BrokerReco
 		}
 		projected := err == nil
 		if projected && food.RestaurantID != fact.RestaurantID {
-			return diagnose(ctx, q, record, "DELIVERED_RESTAURANT_MISMATCH")
+			return decisionResult("DELIVERED_RESTAURANT_MISMATCH")
 		}
 		prior, err := q.GetPopularity(ctx, db.GetPopularityParams{FoodID: id, RestaurantID: fact.RestaurantID})
 		if err != nil {
 			return err
 		}
 		if prior > math.MaxInt64-quantity {
-			return diagnose(ctx, q, record, "POPULARITY_OVERFLOW")
+			return decisionResult("POPULARITY_OVERFLOW")
 		}
 		changes = append(changes, popularityChange{foodID: id, total: prior + quantity, projected: projected})
 		hasProjection = hasProjection || projected
