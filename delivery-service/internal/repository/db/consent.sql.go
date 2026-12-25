@@ -223,7 +223,7 @@ type InsertDeliveryEventParams struct {
 	EventID          uuid.UUID
 	PartitionKey     string
 	AggregateID      uuid.UUID
-	OrderID          uuid.UUID
+	OrderID          pgtype.UUID
 	AggregateVersion int64
 	EventBytes       []byte
 	CreatedAt        pgtype.Timestamptz

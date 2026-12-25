@@ -104,7 +104,7 @@ type InsertOfferEventParams struct {
 	EventID          uuid.UUID
 	PartitionKey     string
 	AggregateID      uuid.UUID
-	OrderID          uuid.UUID
+	OrderID          pgtype.UUID
 	AggregateVersion int64
 	EventBytes       []byte
 	CreatedAt        pgtype.Timestamptz
@@ -185,9 +185,9 @@ func (q *Queries) LockEligibleDriver(ctx context.Context, arg LockEligibleDriver
 	return i, err
 }
 
-const reserveDriver = `-- name: ReserveDriver :execrows
+const reserveDriver = `-- name: ReserveDriver :one
 UPDATE driver_availability SET status='OFFERED',current_offer_id=$1,version=version+1,updated_at=$2
-WHERE driver_id=$3 AND status='AVAILABLE' AND current_offer_id IS NULL
+WHERE driver_id=$3 AND status='AVAILABLE' AND current_offer_id IS NULL RETURNING driver_id, zone_id, status, version, available_since, updated_at, current_offer_id
 `
 
 type ReserveDriverParams struct {
@@ -196,12 +196,19 @@ type ReserveDriverParams struct {
 	DriverID  uuid.UUID
 }
 
-func (q *Queries) ReserveDriver(ctx context.Context, arg ReserveDriverParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reserveDriver, arg.OfferID, arg.UpdatedAt, arg.DriverID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ReserveDriver(ctx context.Context, arg ReserveDriverParams) (DriverAvailability, error) {
+	row := q.db.QueryRow(ctx, reserveDriver, arg.OfferID, arg.UpdatedAt, arg.DriverID)
+	var i DriverAvailability
+	err := row.Scan(
+		&i.DriverID,
+		&i.ZoneID,
+		&i.Status,
+		&i.Version,
+		&i.AvailableSince,
+		&i.UpdatedAt,
+		&i.CurrentOfferID,
+	)
+	return i, err
 }
 
 const scheduleMatch = `-- name: ScheduleMatch :exec

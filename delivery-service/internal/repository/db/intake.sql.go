@@ -220,6 +220,32 @@ func (q *Queries) InsertDiagnostic(ctx context.Context, arg InsertDiagnosticPara
 	return err
 }
 
+const insertDriverStatus = `-- name: InsertDriverStatus :exec
+INSERT INTO outbox_events(event_id,topic,partition_key,aggregate_id,aggregate_kind,aggregate_version,ordinal,event_bytes,created_at)
+VALUES($1,'mealflow.delivery.events.v1',$2,$3,'driver',$4,0,$5,$6)
+`
+
+type InsertDriverStatusParams struct {
+	EventID          uuid.UUID
+	PartitionKey     string
+	AggregateID      uuid.UUID
+	AggregateVersion int64
+	EventBytes       []byte
+	CreatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) InsertDriverStatus(ctx context.Context, arg InsertDriverStatusParams) error {
+	_, err := q.db.Exec(ctx, insertDriverStatus,
+		arg.EventID,
+		arg.PartitionKey,
+		arg.AggregateID,
+		arg.AggregateVersion,
+		arg.EventBytes,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const lockAvailability = `-- name: LockAvailability :one
 SELECT driver_id, zone_id, status, version, available_since, updated_at, current_offer_id FROM driver_availability WHERE driver_id=$1 FOR UPDATE
 `

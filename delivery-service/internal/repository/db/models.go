@@ -113,7 +113,7 @@ type OutboxEvent struct {
 	PartitionKey     string
 	AggregateID      uuid.UUID
 	AggregateKind    string
-	OrderID          uuid.UUID
+	OrderID          pgtype.UUID
 	AggregateVersion int64
 	Ordinal          int32
 	EventBytes       []byte

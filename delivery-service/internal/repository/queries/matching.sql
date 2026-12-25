@@ -29,9 +29,9 @@ WHERE id=sqlc.arg(delivery_id);
 INSERT INTO delivery_offers(id,delivery_id,driver_id,round_no,status,version,reserved_at,expires_at)
 VALUES($1,$2,$3,$4,'PENDING',1,$5,$6) RETURNING *;
 
--- name: ReserveDriver :execrows
+-- name: ReserveDriver :one
 UPDATE driver_availability SET status='OFFERED',current_offer_id=sqlc.arg(offer_id),version=version+1,updated_at=sqlc.arg(updated_at)
-WHERE driver_id=sqlc.arg(driver_id) AND status='AVAILABLE' AND current_offer_id IS NULL;
+WHERE driver_id=sqlc.arg(driver_id) AND status='AVAILABLE' AND current_offer_id IS NULL RETURNING *;
 
 -- name: InsertOfferEvent :exec
 INSERT INTO outbox_events(event_id,topic,partition_key,aggregate_id,aggregate_kind,order_id,aggregate_version,ordinal,event_bytes,created_at)

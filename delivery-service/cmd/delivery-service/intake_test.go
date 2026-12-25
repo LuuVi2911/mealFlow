@@ -140,6 +140,8 @@ func TestDeliveryIntake(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-User-ID", driverB)
+		req.Header.Set("X-Request-ID", "fixture-availability")
+		req.Header.Set("X-Correlation-ID", "fixture-driver-correlation")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -176,6 +178,10 @@ func TestDeliveryIntake(t *testing.T) {
 	repeat := availability(tokenA, `{"status":"AVAILABLE"}`, 200)
 	if repeat.AvailableSince == nil || !repeat.AvailableSince.Equal(*first.AvailableSince) {
 		t.Fatal("availability retry changed FIFO timestamp")
+	}
+	var statusEvents int
+	if err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM outbox_events WHERE aggregate_kind='driver' AND aggregate_id=$1 AND order_id IS NULL AND partition_key=$2", driverA, driverA).Scan(&statusEvents); err != nil || statusEvents != 1 {
+		t.Fatalf("expected one status event for repeated availability, got %d: %v", statusEvents, err)
 	}
 	var statusB string
 	if err := database.Runtime.QueryRow(ctx, "SELECT status FROM driver_availability WHERE driver_id=$1", driverB).Scan(&statusB); err != nil || statusB != "OFFLINE" {
@@ -263,7 +269,7 @@ func TestDeliveryIntake(t *testing.T) {
 	})
 	var deliveries, history, outbox int
 	var currentDeadline time.Time
-	if err := database.Runtime.QueryRow(ctx, "SELECT (SELECT count(*) FROM deliveries),(SELECT count(*) FROM delivery_status_history),(SELECT count(*) FROM outbox_events),dispatch_deadline FROM deliveries WHERE id=$1", deliveryID).Scan(&deliveries, &history, &outbox, &currentDeadline); err != nil || deliveries != 1 || history != 1 || outbox != 0 || !currentDeadline.Equal(deadline) {
+	if err := database.Runtime.QueryRow(ctx, "SELECT (SELECT count(*) FROM deliveries),(SELECT count(*) FROM delivery_status_history),(SELECT count(*) FROM outbox_events WHERE aggregate_kind='delivery'),dispatch_deadline FROM deliveries WHERE id=$1", deliveryID).Scan(&deliveries, &history, &outbox, &currentDeadline); err != nil || deliveries != 1 || history != 1 || outbox != 0 || !currentDeadline.Equal(deadline) {
 		t.Fatalf("duplicate intake effects %d %d %d %v", deliveries, history, outbox, err)
 	}
 	if err := run(ctx, []string{"migrate"}); err != nil {

@@ -126,12 +126,9 @@ func reserveOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, driv
 	if err != nil {
 		return err
 	}
-	count, err := q.ReserveDriver(ctx, db.ReserveDriverParams{DriverID: driver, OfferID: pgtype.UUID{Bytes: offer.ID, Valid: true}, UpdatedAt: repository.Timestamp(now)})
+	reserved, err := q.ReserveDriver(ctx, db.ReserveDriverParams{DriverID: driver, OfferID: pgtype.UUID{Bytes: offer.ID, Valid: true}, UpdatedAt: repository.Timestamp(now)})
 	if err != nil {
 		return err
-	}
-	if count != 1 {
-		return errors.New("expected one available driver reservation")
 	}
 	payload, err := json.Marshal(domain.OfferCreated{OfferID: offer.ID, DriverID: driver, PickupZone: delivery.PickupZone, DestinationZone: delivery.DestinationZone, ExpiresAt: expires})
 	if err != nil {
@@ -145,7 +142,10 @@ func reserveOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, driv
 	if _, _, err := events.Decode(raw); err != nil {
 		return err
 	}
-	return q.InsertOfferEvent(ctx, db.InsertOfferEventParams{EventID: eventID, PartitionKey: delivery.OrderID.String(), AggregateID: offer.ID, OrderID: delivery.OrderID, AggregateVersion: offer.Version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
+	if err := appendDriverStatus(ctx, q, reserved, delivery.CorrelationID, eventID.String()); err != nil {
+		return err
+	}
+	return q.InsertOfferEvent(ctx, db.InsertOfferEventParams{EventID: eventID, PartitionKey: delivery.OrderID.String(), AggregateID: offer.ID, OrderID: pgtype.UUID{Bytes: delivery.OrderID, Valid: true}, AggregateVersion: offer.Version, EventBytes: raw, CreatedAt: repository.Timestamp(now)})
 }
 
 func (m *Matcher) Run(ctx context.Context) error {

@@ -22,9 +22,9 @@ UPDATE pickup_permissions SET revoked_at=sqlc.arg(revoked_at) WHERE assignment_i
 -- name: ReleaseAssignment :execrows
 UPDATE assignments SET released_at=sqlc.arg(released_at) WHERE id=sqlc.arg(assignment_id) AND released_at IS NULL;
 
--- name: ReleaseAssignedDriver :execrows
+-- name: ReleaseAssignedDriver :one
 UPDATE driver_availability SET status='AVAILABLE',version=version+1,available_since=sqlc.arg(now_at),updated_at=sqlc.arg(now_at)
-WHERE driver_id=sqlc.arg(driver_id) AND status='BUSY' AND current_offer_id IS NULL;
+WHERE driver_id=sqlc.arg(driver_id) AND status='BUSY' AND current_offer_id IS NULL RETURNING *;
 
 -- name: InsertReview :exec
 INSERT INTO review_entries(assignment_id,delivery_id,stage,reason,created_at) VALUES($1,$2,$3,$4,$5);

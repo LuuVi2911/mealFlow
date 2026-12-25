@@ -23,7 +23,7 @@ SELECT event_bytes FROM (
 `
 
 type DeliveryOutcomesParams struct {
-	OrderID     uuid.UUID
+	OrderID     pgtype.UUID
 	AggregateID uuid.UUID
 }
 
