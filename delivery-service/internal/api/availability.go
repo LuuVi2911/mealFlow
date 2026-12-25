@@ -19,6 +19,7 @@ type driverHandler struct {
 
 func RegisterAvailability(router *chi.Mux, availability *application.Availability, verifier *auth.Verifier) {
 	h := driverHandler{availability: availability, verifier: verifier}
+	router.Get("/driver/availability", h.get)
 	router.Put("/driver/availability", h.set)
 }
 
@@ -50,6 +51,15 @@ func (h driverHandler) driver(w http.ResponseWriter, r *http.Request) (uuid.UUID
 	return id, true
 }
 
+func (h driverHandler) get(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.driver(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.availability.Get(r.Context(), id)
+	h.respond(w, result, err)
+}
+
 func (h driverHandler) set(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.driver(w, r)
 	if !ok {
@@ -62,6 +72,10 @@ func (h driverHandler) set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.availability.Set(r.Context(), id, body.Status)
+	h.respond(w, result, err)
+}
+
+func (h driverHandler) respond(w http.ResponseWriter, result domain.DriverView, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, result)

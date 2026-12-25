@@ -56,6 +56,8 @@ func TestGatewayPolicy(t *testing.T) {
 		{"wrong role", "GET", "/owner/restaurants", tokens.Valid, 403},
 		{"owner", "GET", "/owner/restaurants", ownerToken, 202},
 		{"customer", "POST", "/orders/ord-1/checkout", tokens.Valid, 202},
+		{"own availability", "GET", "/driver/availability", driverToken, 202},
+		{"customer availability denied", "GET", "/driver/availability", tokens.Valid, 403},
 		{"driver", "POST", "/driver/offers/offer-1/accept", driverToken, 202},
 		{"recipient", "GET", "/notifications/stream", driverToken, 202},
 		{"public login", "POST", "/auth/login", "", 202},

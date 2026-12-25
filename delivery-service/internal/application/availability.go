@@ -52,6 +52,22 @@ func (a *Availability) Seed(ctx context.Context, drivers []domain.DriverSeed) er
 
 var errReservationChanged = errors.New("driver reservation changed during lock acquisition")
 
+func (a *Availability) Get(ctx context.Context, id uuid.UUID) (domain.DriverView, error) {
+	var result domain.DriverView
+	err := a.store.WithTx(ctx, func(q *db.Queries) error {
+		row, err := q.GetAvailability(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrDriverNotFound
+		}
+		if err != nil {
+			return err
+		}
+		result = driverView(row)
+		return nil
+	})
+	return result, err
+}
+
 func (a *Availability) Set(ctx context.Context, id uuid.UUID, status domain.AvailabilityStatus) (domain.DriverView, error) {
 	if !status.DriverRequested() {
 		return domain.DriverView{}, domain.ErrInvalidAvailability
