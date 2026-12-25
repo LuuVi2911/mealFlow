@@ -193,18 +193,19 @@ func serve(ctx context.Context) error {
 	defer listener.Close()
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 5)
+	workersDone := make(chan error, 6)
 	intake := application.NewIntake(store, nil)
 	go func() {
 		workersDone <- messaging.RunDelivery(workerCtx, brokers, []string{events.OrderTopic}, intake.Consume)
 	}()
+	go func() { workersDone <- intake.RunRecovery(workerCtx) }()
 	go func() { workersDone <- messaging.NewPublisher(store, producer).Run(workerCtx) }()
 	go func() { workersDone <- application.NewMatcher(store, nil).Run(workerCtx) }()
 	go func() { workersDone <- consent.Run(workerCtx) }()
 	go func() { workersDone <- fulfilment.RunAlerts(workerCtx, stallTarget) }()
 	defer func() {
 		stopWorkers()
-		for range 5 {
+		for range 6 {
 			if err := <-workersDone; err != nil {
 				slog.Error("delivery worker stopped")
 			}
