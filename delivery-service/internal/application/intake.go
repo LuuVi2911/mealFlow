@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"time"
 
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
@@ -42,7 +43,8 @@ func (i *Intake) Consume(ctx context.Context, record domain.BrokerRecord) error 
 		return nil
 	}
 	fingerprint := sha256.Sum256(record.Value)
-	return i.store.WithTx(ctx, func(q *db.Queries) error {
+	return i.store.WithTransaction(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
 		_, err := q.ClaimReceipt(ctx, db.ClaimReceiptParams{EventID: event.EventID, Fingerprint: fingerprint[:]})
 		if errors.Is(err, pgx.ErrNoRows) {
 			receipt, err := q.GetReceipt(ctx, event.EventID)
@@ -57,21 +59,22 @@ func (i *Intake) Consume(ctx context.Context, record domain.BrokerRecord) error 
 		if err != nil {
 			return err
 		}
-		if event.EventType == "order.pickup-authorized" {
-			return i.grantPickup(ctx, q, record, event)
+		result, err := i.attempt(ctx, tx, event)
+		if err != nil || result == "APPLIED" || result == "SATISFIED" {
+			return err
 		}
-		return i.intake(ctx, q, record, event)
+		return diagnose(ctx, q, record, result)
 	})
 }
 
-func (i *Intake) intake(ctx context.Context, q *db.Queries, record domain.BrokerRecord, event events.Envelope) error {
+func (i *Intake) intake(ctx context.Context, q *db.Queries, event events.Envelope) error {
 	orderID, err := uuid.Parse(event.OrderID)
 	if err != nil || orderID == uuid.Nil {
-		return diagnose(ctx, q, record, "INVALID_ORDER_ID")
+		return decisionResult("INVALID_ORDER_ID")
 	}
 	var request domain.DeliveryRequest
 	if err := json.Unmarshal(event.Payload, &request); err != nil || !request.Valid() {
-		return diagnose(ctx, q, record, "INVALID_DELIVERY_REQUEST")
+		return decisionResult("INVALID_DELIVERY_REQUEST")
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -93,9 +96,9 @@ func (i *Intake) intake(ctx context.Context, q *db.Queries, record domain.Broker
 			return err
 		}
 		if len(existing) != 1 || existing[0].OrderID != orderID || existing[0].DeliveryRef != request.DeliveryRef || existing[0].CorrelationID != event.CorrelationID || !bytes.Equal(existing[0].TermsFingerprint, terms[:]) {
-			return diagnose(ctx, q, record, "DELIVERY_REQUEST_CONFLICT")
+			return decisionResult("DELIVERY_REQUEST_CONFLICT")
 		}
-		return nil
+		return decisionResult("SATISFIED")
 	}
 	if err != nil {
 		return err
@@ -104,19 +107,22 @@ func (i *Intake) intake(ctx context.Context, q *db.Queries, record domain.Broker
 }
 
 func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, reason string) error {
+
 	var identity struct {
-		EventID string `json:"eventId"`
-		OrderID string `json:"orderId"`
+		CorrelationID string `json:"correlationId"`
+		EventID       string `json:"eventId"`
+		OrderID       string `json:"orderId"`
 	}
 	if err := json.Unmarshal(record.Value, &identity); err != nil {
 		identity.EventID = ""
 		identity.OrderID = ""
+		identity.CorrelationID = ""
 	}
 	headers := record.Headers
 	if headers == nil {
 		headers = []domain.BrokerHeader{}
 	}
-	raw, err := json.Marshal(headers)
+	rawHeaders, err := json.Marshal(headers)
 	if err != nil {
 		return err
 	}
@@ -124,5 +130,17 @@ func diagnose(ctx context.Context, q *db.Queries, record domain.BrokerRecord, re
 	if value == nil {
 		value = []byte{}
 	}
-	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: raw, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
+	disposition := "QUARANTINED"
+	var next time.Time
+	if retryable(reason) {
+		disposition = "PENDING"
+		at, err := q.DatabaseClock(ctx)
+		if err != nil {
+			return err
+		}
+		next = retryAt(at.Time, 1)
+	}
+	return q.InsertDiagnostic(ctx, db.InsertDiagnosticParams{
+		Dependency: repository.NullableText(reason), CorrelationID: repository.NullableText(identity.CorrelationID), Disposition: disposition, NextAttemptAt: repository.Timestamp(next),
+		Topic: record.Topic, Partition: record.Partition, OffsetNo: record.Offset, EventID: repository.NullableText(identity.EventID), OrderID: repository.NullableText(identity.OrderID), Reason: reason, EventKey: record.Key, EventBytes: value, EventHeaders: rawHeaders, BrokerTimestamp: repository.Timestamp(record.Timestamp)})
 }

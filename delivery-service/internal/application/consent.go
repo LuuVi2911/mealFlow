@@ -170,6 +170,9 @@ func acceptOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, avail
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if err := q.WakePickupGrants(ctx, repository.NullableText(delivery.OrderID.String())); err != nil {
+		return uuid.Nil, err
+	}
 	cause, err := q.GetOfferEventID(ctx, offer.ID)
 	if err != nil {
 		return uuid.Nil, err
