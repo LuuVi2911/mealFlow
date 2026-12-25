@@ -1,9 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 && $1 == X02 ]] || { echo "Usage: $0 X02" >&2; exit 2; }
+[[ $# == 1 && ( $1 == X02 || $1 == X03 ) ]] || { echo "Usage: $0 X02|X03" >&2; exit 2; }
 unset MEALFLOW_TEST_KAFKA_BROKERS
 export GOWORK=off
+if [[ $1 == X03 ]]; then
+    check() {
+        local output
+        output=$(cd "$1" && go test -count=1 -v -run "^$3$" "$2" 2>&1) || {
+            printf '%s\n' "$output" >&2
+            exit 1
+        }
+        grep -E '^--- PASS: |Validated .*Kafka facts' <<< "$output"
+        grep -q "^--- PASS: $3 " <<< "$output"
+        if grep -q -- '--- SKIP:' <<< "$output"; then exit 1; fi
+    }
+    check restaurant-service ./internal/api TestKitchenRecoveryLookup
+    check delivery-service ./cmd/delivery-service TestDeliveryRecoveryLookup
+    check order-service ./internal/repository TestSagaMigration
+    check order-service ./internal/api TestDraftCreationReplay
+    check order-service ./internal/api TestDraftQuote
+    check order-service ./internal/api TestCheckoutIdempotency
+    check order-service ./internal/application TestPaymentReconciliation
+    check order-service ./internal/application TestSagaRecovery
+    check order-service ./internal/application TestOrderLifecycleReplay
+    check restaurant-service ./internal/api TestKitchenTransitionRace
+    check delivery-service ./internal/application TestOfferConsentAndExpiry
+    check delivery-service ./internal/application TestDriverFulfilment
+    exit 0
+fi
 cd order-service
 for test in TestRetryWindow TestInboxMigration TestDeferredEvent TestOrderLifecycleReplay; do
     case "$test" in
