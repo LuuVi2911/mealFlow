@@ -13,13 +13,21 @@ import (
 	"github.com/google/uuid"
 )
 
-type StreamPolicy struct{ PollInterval, HeartbeatInterval, WriteTimeout time.Duration }
-
-func DefaultStreamPolicy() StreamPolicy {
-	return StreamPolicy{PollInterval: 250 * time.Millisecond, HeartbeatInterval: 15 * time.Second, WriteTimeout: 5 * time.Second}
+type StreamPolicy struct {
+	PollInterval, HeartbeatInterval, WriteTimeout time.Duration
+	MaxConnections                                int
+	Reader                                        StreamReader
 }
 
-const streamBatchSize int32 = 50
+type StreamReader interface {
+	ReadStream(context.Context, uuid.UUID, int64, bool, int32) (application.StreamBatch, error)
+}
+
+func DefaultStreamPolicy() StreamPolicy {
+	return StreamPolicy{PollInterval: 250 * time.Millisecond, HeartbeatInterval: 15 * time.Second, WriteTimeout: 5 * time.Second, MaxConnections: 256}
+}
+
+const streamBatchSize = application.StreamPageSize
 
 func lastEventID(r *http.Request) (int64, bool, error) {
 	values := r.Header.Values("Last-Event-ID")
@@ -42,6 +50,7 @@ func lastEventID(r *http.Request) (int64, bool, error) {
 }
 
 func (h handler) stream(policy StreamPolicy) http.HandlerFunc {
+	connections := make(chan struct{}, policy.MaxConnections)
 	return func(w http.ResponseWriter, r *http.Request) {
 		recipient, claims, ok := h.authenticate(w, r)
 		if !ok {
@@ -52,9 +61,17 @@ func (h handler) stream(policy StreamPolicy) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "INVALID_CURSOR")
 			return
 		}
+		select {
+		case connections <- struct{}{}:
+			defer func() { <-connections }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusServiceUnavailable, "STREAM_UNAVAILABLE")
+			return
+		}
 		ctx, cancel := context.WithDeadline(r.Context(), claims.ExpiresAt.Time)
 		defer cancel()
-		initial, err := h.notifications.ReadStream(ctx, recipient, after, fresh, streamBatchSize)
+		initial, err := policy.Reader.ReadStream(ctx, recipient, after, fresh, streamBatchSize)
 		if errors.Is(err, application.ErrInvalidCursor) {
 			writeError(w, http.StatusBadRequest, "INVALID_CURSOR")
 			return
@@ -161,7 +178,7 @@ func (h handler) runStream(ctx context.Context, recipient uuid.UUID, after int64
 			}
 		}
 		var err error
-		batch, err = h.notifications.ReadStream(ctx, recipient, after, false, streamBatchSize)
+		batch, err = policy.Reader.ReadStream(ctx, recipient, after, false, streamBatchSize)
 		if err != nil {
 			return
 		}
