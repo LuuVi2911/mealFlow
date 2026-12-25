@@ -1,0 +1,2 @@
+DROP INDEX delivery_recovery_offer_idx;
+DROP INDEX delivery_recovery_event_idx;

@@ -31,3 +31,10 @@ func NullableText(value string) pgtype.Text { return pgtype.Text{String: value, 
 func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) error {
 	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, apply)
 }
+
+// RecoverySnapshot keeps receipt, diagnostics and ticket outcomes at one primary snapshot.
+func (s *Store) RecoverySnapshot(ctx context.Context, apply func(*db.Queries) error) error {
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return apply(db.New(tx))
+	})
+}

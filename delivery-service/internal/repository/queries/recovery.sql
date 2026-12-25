@@ -16,3 +16,22 @@ WITH waiting AS (
 )
 UPDATE delivery_diagnostics d SET next_attempt_at=clock_timestamp()
 FROM waiting w WHERE (d.topic,d.partition,d.offset_no)=(w.topic,w.partition,w.offset_no);
+-- name: DeliveryRecoveryCases :many
+SELECT order_id, disposition, fingerprint FROM delivery_diagnostics
+WHERE event_id=$1 AND disposition IN ('PENDING','QUARANTINED');
+
+-- name: RecoveryDelivery :one
+SELECT * FROM deliveries WHERE order_id=$1;
+
+-- name: RecoveryGrant :one
+SELECT p.grant_event_id FROM pickup_permissions p JOIN assignments a ON a.id=p.assignment_id
+WHERE a.delivery_id=$1 AND p.grant_event_id=$2;
+
+-- name: DeliveryOutcomes :many
+SELECT event_bytes FROM (
+ SELECT event_bytes,created_at,aggregate_kind,aggregate_version,event_id FROM outbox_events
+ WHERE aggregate_kind='offer' AND outbox_events.order_id=$1
+ UNION ALL
+ SELECT event_bytes,created_at,aggregate_kind,aggregate_version,event_id FROM outbox_events
+ WHERE aggregate_kind='delivery' AND outbox_events.aggregate_id=$2
+) outcomes ORDER BY created_at,aggregate_kind DESC,aggregate_version,event_id;

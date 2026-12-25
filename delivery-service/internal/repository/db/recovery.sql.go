@@ -8,8 +8,75 @@ package db
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const deliveryOutcomes = `-- name: DeliveryOutcomes :many
+SELECT event_bytes FROM (
+ SELECT event_bytes,created_at,aggregate_kind,aggregate_version,event_id FROM outbox_events
+ WHERE aggregate_kind='offer' AND outbox_events.order_id=$1
+ UNION ALL
+ SELECT event_bytes,created_at,aggregate_kind,aggregate_version,event_id FROM outbox_events
+ WHERE aggregate_kind='delivery' AND outbox_events.aggregate_id=$2
+) outcomes ORDER BY created_at,aggregate_kind DESC,aggregate_version,event_id
+`
+
+type DeliveryOutcomesParams struct {
+	OrderID     uuid.UUID
+	AggregateID uuid.UUID
+}
+
+func (q *Queries) DeliveryOutcomes(ctx context.Context, arg DeliveryOutcomesParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, deliveryOutcomes, arg.OrderID, arg.AggregateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var event_bytes []byte
+		if err := rows.Scan(&event_bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, event_bytes)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deliveryRecoveryCases = `-- name: DeliveryRecoveryCases :many
+SELECT order_id, disposition, fingerprint FROM delivery_diagnostics
+WHERE event_id=$1 AND disposition IN ('PENDING','QUARANTINED')
+`
+
+type DeliveryRecoveryCasesRow struct {
+	OrderID     pgtype.Text
+	Disposition string
+	Fingerprint []byte
+}
+
+func (q *Queries) DeliveryRecoveryCases(ctx context.Context, eventID pgtype.Text) ([]DeliveryRecoveryCasesRow, error) {
+	rows, err := q.db.Query(ctx, deliveryRecoveryCases, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeliveryRecoveryCasesRow
+	for rows.Next() {
+		var i DeliveryRecoveryCasesRow
+		if err := rows.Scan(&i.OrderID, &i.Disposition, &i.Fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const dueCase = `-- name: DueCase :one
 SELECT topic, partition, offset_no, event_id, order_id, reason, event_key, event_bytes, event_headers, broker_timestamp, recorded_at, consumer_name, fingerprint, dependency, disposition, attempts, last_failure, next_attempt_at, correlation_id, redrive_actor, redrive_reason, redriven_at, resolved_at FROM delivery_diagnostics WHERE disposition='PENDING' AND next_attempt_at<=statement_timestamp()
@@ -45,6 +112,51 @@ func (q *Queries) DueCase(ctx context.Context) (DeliveryDiagnostic, error) {
 		&i.ResolvedAt,
 	)
 	return i, err
+}
+
+const recoveryDelivery = `-- name: RecoveryDelivery :one
+SELECT id, order_id, delivery_ref, pickup_id, pickup_zone, destination_zone, route_version, status, version, created_at, dispatch_deadline, correlation_id, request_event_id, terms_fingerprint, round_no, next_match_at FROM deliveries WHERE order_id=$1
+`
+
+func (q *Queries) RecoveryDelivery(ctx context.Context, orderID uuid.UUID) (Delivery, error) {
+	row := q.db.QueryRow(ctx, recoveryDelivery, orderID)
+	var i Delivery
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.DeliveryRef,
+		&i.PickupID,
+		&i.PickupZone,
+		&i.DestinationZone,
+		&i.RouteVersion,
+		&i.Status,
+		&i.Version,
+		&i.CreatedAt,
+		&i.DispatchDeadline,
+		&i.CorrelationID,
+		&i.RequestEventID,
+		&i.TermsFingerprint,
+		&i.RoundNo,
+		&i.NextMatchAt,
+	)
+	return i, err
+}
+
+const recoveryGrant = `-- name: RecoveryGrant :one
+SELECT p.grant_event_id FROM pickup_permissions p JOIN assignments a ON a.id=p.assignment_id
+WHERE a.delivery_id=$1 AND p.grant_event_id=$2
+`
+
+type RecoveryGrantParams struct {
+	DeliveryID   uuid.UUID
+	GrantEventID string
+}
+
+func (q *Queries) RecoveryGrant(ctx context.Context, arg RecoveryGrantParams) (string, error) {
+	row := q.db.QueryRow(ctx, recoveryGrant, arg.DeliveryID, arg.GrantEventID)
+	var grant_event_id string
+	err := row.Scan(&grant_event_id)
+	return grant_event_id, err
 }
 
 const updateCase = `-- name: UpdateCase :execrows
