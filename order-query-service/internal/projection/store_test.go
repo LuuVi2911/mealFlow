@@ -2,6 +2,7 @@ package projection_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -14,15 +15,18 @@ import (
 	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
 	"github.com/LuuVi2911/mealFlow/order-query-service/internal/api"
 	"github.com/LuuVi2911/mealFlow/order-query-service/internal/projection"
+	"github.com/LuuVi2911/mealFlow/order-query-service/internal/testutil"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 func TestProjectionReplay(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
 	pg, err := postgres.Run(ctx, "postgres:17.6-alpine",
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(time.Minute)))
 	if pg != nil {
@@ -71,7 +75,41 @@ func TestProjectionReplay(t *testing.T) {
 	store := projection.New(pool)
 	order := uuid.MustParse(event.OrderID)
 	customer := uuid.MustParse("00000000-0000-4000-8000-000000000002")
-	apply(store, encode(second))
+	brokers := testutil.KafkaBrokers(t, ctx, events.OrderTopic)
+	producer, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer producer.Close()
+	send := func(body []byte) {
+		t.Helper()
+		rec := &kgo.Record{Topic: events.OrderTopic, Key: []byte(event.OrderID), Value: body}
+		if err := producer.ProduceSync(ctx, rec).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll := func(expected []byte) {
+		t.Helper()
+		client, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(projection.Group),
+			kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		fetch := client.PollRecords(ctx, 1)
+		records := fetch.Records()
+		if err := fetch.Err(); err != nil || len(records) != 1 || !bytes.Equal(records[0].Value, expected) {
+			t.Fatalf("unexpected Kafka offset or contents: %v", err)
+		}
+		if err := store.Consume(ctx, records[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.CommitRecords(ctx, records[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(encode(second))
+	poll(encode(second))
 	var version int64
 	if err := pool.QueryRow(ctx, "SELECT version FROM order_views WHERE order_id=$1", event.OrderID).Scan(&version); err != nil || version != 0 {
 		t.Fatalf("gap became visible at version %d: %v", version, err)
@@ -80,7 +118,15 @@ func TestProjectionReplay(t *testing.T) {
 		t.Fatalf("gap reached history: %v", err)
 	}
 	store = projection.New(pool)
-	apply(store, raw)
+	send(raw)
+	poll(raw)
+	poison := []byte{0xff}
+	send(poison)
+	poll(poison)
+	var saved []byte
+	if err := pool.QueryRow(ctx, "SELECT event_bytes FROM order_view_diagnostics").Scan(&saved); err != nil || !bytes.Equal(saved, poison) {
+		t.Fatalf("malformed input was not durably isolated: %v", err)
+	}
 	apply(store, raw)
 	second.EventID = "equivalent-view-2"
 	apply(store, encode(second))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 
 	"errors"
@@ -46,8 +47,9 @@ func run(ctx context.Context, args []string) error {
 		defer pool.Close()
 		return projection.Migrate(ctx, pool)
 	}
-	if len(args) != 0 || dsn == "" {
-		return errors.New("expected configured Order Query server or migrate")
+	importing := len(args) == 1 && args[0] == "import"
+	if (len(args) != 0 && !importing) || dsn == "" {
+		return errors.New("expected configured Order Query server, migrate or import")
 	}
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -59,6 +61,16 @@ func run(ctx context.Context, args []string) error {
 	store := projection.New(pool)
 	if err := store.Ready(startup); err != nil {
 		return errors.New("Order Query schema unavailable")
+	}
+	if importing {
+		input := bufio.NewScanner(os.Stdin)
+		input.Buffer(make([]byte, 4096), 1<<20)
+		for input.Scan() {
+			if err := store.Apply(ctx, input.Bytes()); err != nil {
+				return err
+			}
+		}
+		return input.Err()
 	}
 	key, err := auth.LoadPublicKey(os.Getenv("ORDER_QUERY_JWT_PUBLIC_KEY_FILE"))
 	if err != nil {
