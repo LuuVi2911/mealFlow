@@ -93,15 +93,16 @@ func serve(ctx context.Context) error {
 	})
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	workersDone := make(chan error, 2)
+	workersDone := make(chan error, 3)
 	decisions := application.NewDecisions(store, fixture)
 	go func() {
 		workersDone <- messaging.RunDecisions(workerCtx, endpoints, []string{events.OrderTopic}, decisions.Consume)
 	}()
+	go func() { workersDone <- decisions.RunRecovery(workerCtx) }()
 	go func() { workersDone <- messaging.NewPublisher(store, producer).Run(workerCtx) }()
 	defer func() {
 		stopWorkers()
-		for range 2 {
+		for range 3 {
 			if err := <-workersDone; err != nil {
 				slog.Error("payment worker stopped")
 			}

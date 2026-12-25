@@ -27,3 +27,7 @@ func Timestamp(at time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: at.UTC(), Valid: !at.IsZero()}
 }
 func NullableText(value string) pgtype.Text { return pgtype.Text{String: value, Valid: value != ""} }
+
+func (s *Store) WithTransaction(ctx context.Context, apply func(pgx.Tx) error) error {
+	return dbpool.WithTx(ctx, s.pool, pgx.TxOptions{}, apply)
+}
