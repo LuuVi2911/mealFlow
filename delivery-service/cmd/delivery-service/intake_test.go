@@ -124,11 +124,16 @@ func TestDeliveryIntake(t *testing.T) {
 		DriverID       string     `json:"driverId"`
 		ZoneID         string     `json:"zoneId"`
 		Status         string     `json:"status"`
+		Version        int64      `json:"version"`
 		AvailableSince *time.Time `json:"availableSince"`
 	}
 	availability := func(token, body string, want int) driverView {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, "PUT", gateway+"/driver/availability", bytes.NewBufferString(body))
+		method := http.MethodPut
+		if body == "" {
+			method = http.MethodGet
+		}
+		req, err := http.NewRequestWithContext(ctx, method, gateway+"/driver/availability", bytes.NewBufferString(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,12 +156,22 @@ func TestDeliveryIntake(t *testing.T) {
 		}
 		return result
 	}
+	availability(tokens.Valid, "", 403)
+	availability(unknown, "", 404)
+	own := availability(tokenA, "", 200)
+	if own.DriverID != driverA || own.Status != "OFFLINE" || own.ZoneID != "A" || own.Version != 1 {
+		t.Fatalf("unexpected own status %+v", own)
+	}
 	availability(tokens.Valid, `{"status":"AVAILABLE"}`, 403)
 	availability(unknown, `{"status":"AVAILABLE"}`, 404)
 	availability(tokenA, `{"status":"AVAILABLE","driverId":"`+driverB+`"}`, 400)
 	first := availability(tokenA, `{"status":"AVAILABLE"}`, 200)
 	if first.DriverID != driverA || first.ZoneID != "A" || first.Status != "AVAILABLE" || first.AvailableSince == nil {
 		t.Fatalf("A availability %+v", first)
+	}
+	current := availability(tokenA, "", 200)
+	if current.DriverID != driverA || current.Version != first.Version || current.Status != first.Status {
+		t.Fatalf("unexpected current availability %+v", current)
 	}
 	repeat := availability(tokenA, `{"status":"AVAILABLE"}`, 200)
 	if repeat.AvailableSince == nil || !repeat.AvailableSince.Equal(*first.AvailableSince) {

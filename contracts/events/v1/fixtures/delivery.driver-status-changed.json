@@ -1,0 +1,16 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000002301",
+  "eventType": "delivery.driver-status-changed",
+  "eventVersion": 1,
+  "occurredAt": "2026-12-18T12:02:00Z",
+  "producer": "delivery-service",
+  "aggregateId": "00000000-0000-4000-8000-000000000201",
+  "aggregateVersion": 2,
+  "partitionKey": "00000000-0000-4000-8000-000000000201",
+  "correlationId": "fixture-driver-correlation",
+  "causationId": "fixture-driver-command",
+  "payload": {
+    "driverId": "00000000-0000-4000-8000-000000000201",
+    "status": "AVAILABLE"
+  }
+}

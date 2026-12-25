@@ -786,6 +786,28 @@
       "additionalProperties": false
     }
   },
+  "delivery.driver-status-changed": {
+    "producer": "delivery-service",
+    "topic": "mealflow.delivery.events.v1",
+    "consumer": "notification-service",
+    "orderRelated": false,
+    "keyField": "driverId",
+    "aggregateField": "driverId",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "driverId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": ["OFFLINE", "AVAILABLE", "OFFERED", "BUSY"]
+        }
+      },
+      "required": ["driverId", "status"],
+      "additionalProperties": false
+    }
+  },
   "delivery.offer-created": {
     "producer": "delivery-service",
     "topic": "mealflow.delivery.events.v1",

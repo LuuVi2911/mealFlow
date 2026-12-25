@@ -58,6 +58,7 @@ func routePolicies() []policy {
 		{http.MethodPost, "/owner/restaurants/{id}/orders/{orderId}/reject", Restaurant, owner, "kitchen", false},
 		{http.MethodPost, "/owner/restaurants/{id}/orders/{orderId}/start-preparation", Restaurant, owner, "kitchen", false},
 		{http.MethodPost, "/owner/restaurants/{id}/orders/{orderId}/ready", Restaurant, owner, "kitchen", false},
+		{http.MethodGet, "/driver/availability", Delivery, driver, "driver-read", false},
 		{http.MethodPut, "/driver/availability", Delivery, driver, "driver", false},
 		{http.MethodGet, "/driver/offers", Delivery, driver, "driver-read", false},
 		{http.MethodPost, "/driver/offers/{offerId}/accept", Delivery, driver, "driver", false},

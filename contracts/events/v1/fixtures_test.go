@@ -18,7 +18,8 @@ func TestEventFixtures(t *testing.T) {
 		"restaurant.order-accepted": "order-service", "restaurant.order-rejected": "order-service",
 		"restaurant.preparation-started": "order-service", "restaurant.food-ready": "order-service", "restaurant.ticket-cancelled": "order-service",
 		"order.delivery-requested": "delivery-service", "delivery.offer-created": "notification-service",
-		"delivery.driver-assigned": "order-service", "order.pickup-authorized": "delivery-service",
+		"delivery.driver-status-changed": "notification-service",
+		"delivery.driver-assigned":       "order-service", "order.pickup-authorized": "delivery-service",
 		"delivery.order-picked-up": "order-service", "delivery.started": "order-service", "delivery.completed": "order-service", "delivery.failed": "order-service",
 		"order.kitchen-cancellation-requested": "restaurant-service", "order.progress-updated": "notification-service",
 		"order.delivered": "search-service", "notification.created": "archive", "notification.delivery-succeeded": "archive", "notification.delivery-failed": "archive",
@@ -42,6 +43,18 @@ func TestEventFixtures(t *testing.T) {
 			var value map[string]any
 			if err := json.Unmarshal(raw, &value); err != nil {
 				t.Fatal(err)
+			}
+			if eventType == "delivery.driver-status-changed" {
+				value["orderId"] = "order"
+				requireInvalid(t, value)
+				delete(value, "orderId")
+				payload := value["payload"].(map[string]any)
+				payload["customerId"] = "customer"
+				requireInvalid(t, value)
+				delete(payload, "customerId")
+				payload["status"] = "UNKNOWN"
+				requireInvalid(t, value)
+				payload["status"] = "AVAILABLE"
 			}
 			value["eventId"] = ""
 			requireInvalid(t, value)
