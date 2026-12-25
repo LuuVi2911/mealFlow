@@ -72,3 +72,21 @@ func NewDatabase(t *testing.T, ctx context.Context) *Database {
 	}
 	return &Database{Store: repository.New(runtime), Admin: admin, Runtime: runtime, MigrationURL: dsn, RuntimeURL: runtimeURL.String()}
 }
+
+// WarmRuntime establishes independent sessions before a fixture begins its lock race.
+func (d *Database) WarmRuntime(t *testing.T, ctx context.Context, count int) {
+	t.Helper()
+	connections := make([]*pgxpool.Conn, 0, count)
+	defer func() {
+		for _, conn := range connections {
+			conn.Release()
+		}
+	}()
+	for range count {
+		conn, err := d.Runtime.Acquire(ctx)
+		if err != nil {
+			t.Fatalf("warm runtime session: %v", err)
+		}
+		connections = append(connections, conn)
+	}
+}

@@ -254,6 +254,7 @@ func TestOrderLifecycleReplay(t *testing.T) {
 	third := makeOrder()
 	send(events.RestaurantTopic, kitchen(third, "restaurant.preparation-started", 3))
 	send(events.DeliveryTopic, offer(&third))
+	database.WarmRuntime(t, ctx, 3)
 	hold, err := database.Runtime.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -284,7 +285,9 @@ func TestOrderLifecycleReplay(t *testing.T) {
 	ticker := time.NewTicker(5 * time.Millisecond)
 	locked := 0
 	for locked < 2 && waitCtx.Err() == nil {
-		if err := database.Runtime.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND wait_event_type='Lock' AND query LIKE '%LockOrder%'`).Scan(&locked); err != nil {
+		if err := database.Admin.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND usename=$1 AND wait_event_type='Lock' AND query LIKE '%LockOrder%'`,
+			database.Runtime.Config().ConnConfig.User).Scan(&locked); err != nil {
 			break
 		}
 		if locked < 2 {

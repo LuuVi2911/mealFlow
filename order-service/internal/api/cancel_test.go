@@ -207,7 +207,8 @@ func TestCancelAuthorizationRace(t *testing.T) {
 		t.Helper()
 		waitFor(query, func(ctx context.Context) (bool, error) {
 			var count int
-			err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND wait_event_type='Lock' AND query LIKE $1", "%"+query+"%").Scan(&count)
+			err := database.Admin.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename=$1 AND wait_event_type='Lock' AND query LIKE $2",
+				database.Runtime.Config().ConnConfig.User, "%"+query+"%").Scan(&count)
 			return count == 1, err
 		})
 	}
@@ -246,6 +247,7 @@ func TestCancelAuthorizationRace(t *testing.T) {
 	race := func(order domain.CheckoutView, authorizationFirst bool) events.Envelope {
 		t.Helper()
 		event := outcome(order, "payment.authorized", 2850, "EUR", order.PaymentAttemptID)
+		database.WarmRuntime(t, ctx, 3)
 		held, err := database.Runtime.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)

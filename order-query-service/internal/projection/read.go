@@ -131,3 +131,18 @@ func (s *Store) History(ctx context.Context, customer, order uuid.UUID) ([]Histo
 	}
 	return history, nil
 }
+
+// ReadVersion returns only the contiguous version that the customer can read.
+func (s *Store) ReadVersion(ctx context.Context, customer, order uuid.UUID) (int64, error) {
+	conn, err := dbpool.Acquire(ctx, s.pool)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Release()
+	var version int64
+	err = conn.QueryRow(ctx, "SELECT version FROM order_views WHERE order_id=$1 AND customer_id=$2", order, customer).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && version == 0 {
+		return 0, ErrNotFound
+	}
+	return version, err
+}

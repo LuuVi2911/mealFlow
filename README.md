@@ -220,3 +220,37 @@ Run `python3 -B scripts/verify_standby.py` with Docker, Go, Python 3 and Postgre
 For a host-run Restaurant service, set `RESTAURANT_STANDBY_DATABASE_URL` to a separate reader login on the streaming standby. The reader needs schema usage, SELECT on restaurants, menus and food_items, and EXECUTE on browse_lag_us(uuid). Grant no write access. Keep `RESTAURANT_DATABASE_URL` on the writable primary. The service publishes a heartbeat every 500 ms when the reader is configured. Only public profile and menu reads qualify for replica routing. Missing telemetry, paused replay, a different timeline or lag above two seconds sends those reads to the primary. A standby unavailable during startup requires a service restart to re-enable replica routing.
 
 Before a planned switch, stop writes, fence every writer login and drain existing sessions. Record the final flushed WAL position and timeline. Verify the replacement is streaming on that timeline and has replayed through that position. Shut down the old writer and confirm it is fenced before promotion. Verify acknowledged data and writable status on the replacement. Repoint the primary DSN, drain old pools and restart the service. Rebuild the old node as a standby before enabling its reader DSN. If the final position or fencing cannot be verified, keep writes disabled.
+
+### Order Query canary and archive worker
+
+Build the optional HTTP reader with `scripts/build-images.sh order-query-service`.
+Provision an independent PostgreSQL primary and physical standby for Query.
+Run `order-query-service migrate` using `ORDER_QUERY_MIGRATION_URL`. Give the
+runtime role access to the Query tables and execute permission on
+`order_query_timeline()`. Give the separate standby role SELECT on
+`order_views`, `order_view_history`, and `order_view_diagnostics`, plus execute
+permission on `order_query_replayed(uuid,bigint)`. Set the standby role's
+`default_transaction_read_only` to `on`.
+
+Enable view publication on all Command writers. Supply
+`ORDER_QUERY_SERVICE_TOKEN` to Command and Query from their private configuration.
+Capture the Order topic end offsets before exporting and importing the Command
+snapshot. Verify shadow parity before routing requests. Start Query with
+`ORDER_QUERY_DATABASE_URL`, `ORDER_QUERY_KAFKA_BROKERS`,
+`ORDER_QUERY_JWT_PUBLIC_KEY_FILE`, `ORDER_QUERY_START_OFFSETS_FILE`,
+`ORDER_QUERY_COMMAND_URL`, and `ORDER_QUERY_STANDBY_DATABASE_URL`.
+Query replicas in the same Kafka consumer group must share the same Query
+primary and validated backfill. Run `scripts/verify-scale.sh X08` for the
+disposable cutover scenario.
+
+Set `GATEWAY_ORDER_QUERY_URL` first on canary Gateway instances. List and history
+use Query while its publication, projection, and replica checks pass. The
+Gateway falls back to Command when Query is unavailable or cannot serve a
+fresh result. Remove `GATEWAY_ORDER_QUERY_URL` and restart Gateway to roll back.
+
+To isolate archive consumption, provision its role with
+`scripts/bootstrap-order-archive-role.sql`. Run `order-service archive-worker`
+with `ORDER_ARCHIVE_DATABASE_URL` and `ORDER_KAFKA_BROKERS`, then switch Command
+to `ORDER_ARCHIVE_MODE=external`. Both modes share the archive consumer group
+and use the same archive coordinates. Restore embedded mode and stop the
+external worker to roll back.

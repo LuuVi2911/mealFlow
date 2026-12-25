@@ -202,12 +202,17 @@ func TestProjectionReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := api.NewRouter(store, verifier)
+	handler := api.NewRouter(store, verifier, nil)
 	for _, tc := range []struct {
 		path, token string
 		want        int
 	}{
 		{"/orders", owner, 200},
+		{"/orders?minVersion=2", owner, 400},
+		{"/orders?orderId=" + order.String() + "&minVersion=2", owner, 200},
+		{"/orders?orderId=" + order.String() + "&minVersion=3", owner, 503},
+		{"/orders?orderId=" + order.String() + "&minVersion=3", foreign, 404},
+		{"/orders/" + order.String() + "/history?orderId=" + uuid.NewString() + "&minVersion=2", owner, 400},
 		{"/orders?limit=bad", owner, 400},
 		{"/orders", driver, 403},
 		{"/orders", "invalid", 401},

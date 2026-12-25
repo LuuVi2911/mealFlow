@@ -264,6 +264,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.checkReadVersion(w, r, actor.CustomerID, uuid.Nil) {
+		return
+	}
 	limit := int64(20)
 	if r.URL.Query().Has("limit") {
 		value, err := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 32)
@@ -293,6 +296,9 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := orderID(w, r)
 	if !ok {
+		return
+	}
+	if !h.checkReadVersion(w, r, actor.CustomerID, id) {
 		return
 	}
 	history, err := h.drafts.History(r.Context(), actor.CustomerID, id)
