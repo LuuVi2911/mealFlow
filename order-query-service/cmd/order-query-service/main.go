@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+
+	"strings"
+	"syscall"
+	"time"
+
+	auth "github.com/LuuVi2911/mealFlow/contracts/auth/v1"
+	events "github.com/LuuVi2911/mealFlow/contracts/events/v1"
+	"github.com/LuuVi2911/mealFlow/dbpool"
+	"github.com/LuuVi2911/mealFlow/order-query-service/internal/api"
+	"github.com/LuuVi2911/mealFlow/order-query-service/internal/projection"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		slog.Error("Order Query stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	dsn := os.Getenv("ORDER_QUERY_DATABASE_URL")
+	if len(args) == 1 && args[0] == "migrate" {
+		dsn = os.Getenv("ORDER_QUERY_MIGRATION_URL")
+		if dsn == "" {
+			return errors.New("missing Order Query migration URL")
+		}
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return errors.New("invalid Order Query migration configuration")
+		}
+		defer pool.Close()
+		return projection.Migrate(ctx, pool)
+	}
+	if len(args) != 0 || dsn == "" {
+		return errors.New("expected configured Order Query server or migrate")
+	}
+	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	pool, err := dbpool.Open(startup, dsn, "ORDER_QUERY")
+	if err != nil {
+		return errors.New("cannot open Order Query runtime pool")
+	}
+	defer pool.Close()
+	store := projection.New(pool)
+	if err := store.Ready(startup); err != nil {
+		return errors.New("Order Query schema unavailable")
+	}
+	key, err := auth.LoadPublicKey(os.Getenv("ORDER_QUERY_JWT_PUBLIC_KEY_FILE"))
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(key, time.Now)
+	if err != nil {
+		return err
+	}
+	brokers := strings.Split(os.Getenv("ORDER_QUERY_KAFKA_BROKERS"), ",")
+	for _, broker := range brokers {
+		if strings.TrimSpace(broker) == "" {
+			return errors.New("missing Order Query Kafka broker")
+		}
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	addr := os.Getenv("ORDER_QUERY_HTTP_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8089"
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	server := &http.Server{Handler: api.NewRouter(store, verifier), ReadHeaderTimeout: 5 * time.Second}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		for ctx.Err() == nil {
+			if err := consume(ctx, store, brokers); err != nil && ctx.Err() == nil {
+				slog.Warn("Order Query consumer will retry from committed offsets")
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+		}
+	}()
+	defer func() { stop(); <-consumerDone }()
+	select {
+	case err := <-serverDone:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			return errors.Join(err, server.Close())
+		}
+		return nil
+	}
+}
+
+func consume(ctx context.Context, store *projection.Store, brokers []string) error {
+	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(projection.Group),
+		kgo.ConsumeTopics(events.OrderTopic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll())
+	if err != nil {
+		return err
+	}
+	defer client.CloseAllowingRebalance()
+	for ctx.Err() == nil {
+		fetch := client.PollRecords(ctx, 1)
+		if err := fetch.Err(); err != nil {
+			return err
+		}
+		for _, record := range fetch.Records() {
+			work, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := store.Consume(work, record)
+			if err == nil {
+				err = client.CommitRecords(work, record)
+			}
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+		client.AllowRebalance()
+	}
+	return nil
+}
