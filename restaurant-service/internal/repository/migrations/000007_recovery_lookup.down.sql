@@ -1,0 +1,1 @@
+DROP INDEX kitchen_recovery_event_idx;

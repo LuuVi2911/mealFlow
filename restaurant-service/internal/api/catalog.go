@@ -50,6 +50,7 @@ func NewRouter(store *repository.Store, verifier *auth.Verifier, orderToken stri
 	router.Get("/owner/restaurants/{id}/orders", h.ownerTickets)
 	router.Post("/owner/restaurants/{id}/orders/{orderId}/{action}", h.kitchenAction)
 	router.Post("/internal/restaurants/{id}/quote", h.restaurantQuote)
+	router.Get("/internal/restaurants/orders/{orderId}/recovery/{requestId}", h.kitchenRecovery)
 	return router, nil
 }
 
