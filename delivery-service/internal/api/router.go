@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/LuuVi2911/mealFlow/dbpool"
+	"github.com/LuuVi2911/mealFlow/delivery-service/internal/application"
 	"github.com/LuuVi2911/mealFlow/delivery-service/internal/domain"
 	"github.com/go-chi/chi/v5"
 )
@@ -23,11 +24,12 @@ import (
 const maxQuoteBody = 64 * 1024
 
 type handler struct {
+	intake         *application.Intake
 	routes         *domain.RouteTable
 	orderTokenHash [sha256.Size]byte
 }
 
-func NewRouter(routes *domain.RouteTable, orderToken string, ready func(context.Context) error) (*chi.Mux, error) {
+func NewRouter(routes *domain.RouteTable, orderToken string, ready func(context.Context) error, intake *application.Intake) (*chi.Mux, error) {
 	if routes == nil {
 		return nil, errors.New("missing route table")
 	}
@@ -39,6 +41,7 @@ func NewRouter(routes *domain.RouteTable, orderToken string, ready func(context.
 	}
 
 	h := &handler{
+		intake:         intake,
 		routes:         routes,
 		orderTokenHash: sha256.Sum256([]byte(orderToken)),
 	}
@@ -59,6 +62,7 @@ func NewRouter(routes *domain.RouteTable, orderToken string, ready func(context.
 		w.WriteHeader(http.StatusNoContent)
 	})
 	router.Post("/internal/delivery/quote", h.quote)
+	router.Get("/internal/delivery/orders/{orderId}/recovery/{requestId}", h.deliveryRecovery)
 	return router, nil
 }
 

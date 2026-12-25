@@ -84,7 +84,7 @@ func newHandler(fixturePath, orderToken string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return api.NewRouter(routes, orderToken, nil)
+	return api.NewRouter(routes, orderToken, nil, nil)
 }
 
 func runtimePool(ctx context.Context, job bool) (*pgxpool.Pool, error) {
@@ -148,7 +148,8 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	router, err := api.NewRouter(routes, os.Getenv("DELIVERY_ORDER_SERVICE_TOKEN"), store.Ready)
+	intake := application.NewIntake(store, nil)
+	router, err := api.NewRouter(routes, os.Getenv("DELIVERY_ORDER_SERVICE_TOKEN"), store.Ready, intake)
 	if err != nil {
 		return err
 	}
@@ -194,7 +195,6 @@ func serve(ctx context.Context) error {
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	workersDone := make(chan error, 6)
-	intake := application.NewIntake(store, nil)
 	go func() {
 		workersDone <- messaging.RunDelivery(workerCtx, brokers, []string{events.OrderTopic}, intake.Consume)
 	}()
