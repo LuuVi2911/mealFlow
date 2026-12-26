@@ -18,6 +18,29 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+func TestStandbyBackoff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db := testutil.NewDatabase(t, ctx)
+	leader, err := db.Store.TryOutboxLeadership(ctx)
+	if err != nil || leader == nil {
+		t.Fatalf("acquire leadership: %v", err)
+	}
+	defer leader.Close(ctx)
+	contender := NewPublisher(db.Store, nil)
+	attempts := 0
+	contender.onStandby = func() { attempts++ }
+	window, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if err := contender.Run(window); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("standby sessions in three seconds: %d", attempts)
+	if attempts < 1 || attempts > 8 {
+		t.Fatalf("unexpected standby session count %d", attempts)
+	}
+}
+
 func TestDraftOutboxRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
