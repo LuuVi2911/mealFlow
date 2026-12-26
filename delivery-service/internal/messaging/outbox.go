@@ -73,10 +73,12 @@ func (p *Publisher) Run(ctx context.Context) error {
 			delay = p.pollInterval
 		}
 		if err == nil {
-			delay = p.pollInterval
-			if !wait(ctx, delay) {
+			// A competing leader holds the lock. Limit new sessions without
+			// delaying takeover beyond two seconds after the last attempt.
+			if !wait(ctx, jitter(delay)) {
 				return nil
 			}
+			delay = min(delay*2, 2*time.Second)
 			continue
 		}
 		// Driver errors can contain network/connection details. Emit a bounded
