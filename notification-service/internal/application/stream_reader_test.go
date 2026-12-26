@@ -2,10 +2,34 @@ package application
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/LuuVi2911/mealFlow/dbpool"
 	"github.com/google/uuid"
 )
+
+func TestStreamReaderPressure(t *testing.T) {
+	reader := NewStreamReader(&Notifications{})
+	reader.read = func(_ context.Context, cursors []StreamCursor, _ int32) ([]StreamResult, error) {
+		return []StreamResult{{Batch: StreamBatch{Resync: true}}}, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	reader.pending <- streamRead{ctx: ctx}
+	reader.readGroup(t.Context(), streamRead{ctx: t.Context(), queued: time.Now().Add(-time.Millisecond), reply: make(chan StreamResult, 1)})
+	for range streamQueueSize {
+		reader.pending <- streamRead{ctx: ctx}
+	}
+	if _, err := reader.ReadStream(t.Context(), uuid.New(), 0, true, StreamPageSize); !errors.Is(err, dbpool.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	stats := reader.stats
+	if stats.batches != 1 || stats.cursors != 1 || stats.resyncs != 1 || stats.canceled != 1 || stats.maxWait < time.Millisecond || reader.rejected.Load() != 1 {
+		t.Fatalf("unexpected stream pressure counters %+v", stats)
+	}
+}
 
 func TestStreamReaderGroupsQueuedCursors(t *testing.T) {
 	ctx := t.Context()
@@ -25,6 +49,7 @@ func TestStreamReaderGroupsQueuedCursors(t *testing.T) {
 	requests := make([]streamRead, streamGroupSize+1)
 	for i := range requests {
 		requests[i] = streamRead{
+			queued: time.Now(),
 			cursor: StreamCursor{Recipient: uuid.New(), After: int64(i)},
 			ctx:    ctx, reply: make(chan StreamResult, 1),
 		}

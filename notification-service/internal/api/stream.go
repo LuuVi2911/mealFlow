@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -105,7 +107,12 @@ type streamOutput struct {
 	timeout    time.Duration
 }
 
-func (o streamOutput) write(ctx context.Context, frame string) error {
+func (o streamOutput) write(ctx context.Context, frame string) (err error) {
+	defer func() {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			slog.Info("notification stream write timeout")
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
