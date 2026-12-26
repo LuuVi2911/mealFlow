@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 
 	"strings"
 	"syscall"
@@ -35,6 +36,26 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	dsn := os.Getenv("ORDER_QUERY_DATABASE_URL")
+	if len(args) == 4 && args[0] == "resolve" {
+		partition, err := strconv.ParseInt(args[1], 10, 32)
+		if err != nil {
+			return errors.New("invalid diagnostic partition")
+		}
+		offset, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return errors.New("invalid diagnostic offset")
+		}
+		dsn := os.Getenv("ORDER_QUERY_MIGRATION_URL")
+		if dsn == "" {
+			return errors.New("missing Order Query migration URL")
+		}
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return errors.New("invalid Order Query migration configuration")
+		}
+		defer pool.Close()
+		return projection.New(pool).ResolveDiagnostic(ctx, os.Stdin, int32(partition), offset, args[3])
+	}
 	if len(args) == 1 && args[0] == "migrate" {
 		dsn = os.Getenv("ORDER_QUERY_MIGRATION_URL")
 		if dsn == "" {

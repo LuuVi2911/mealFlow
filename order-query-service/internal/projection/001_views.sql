@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS order_view_diagnostics (
     PRIMARY KEY (topic,partition,offset_no)
 );
 
+ALTER TABLE order_view_diagnostics ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+ALTER TABLE order_view_diagnostics ADD COLUMN IF NOT EXISTS resolution text;
+ALTER TABLE order_view_diagnostics ADD COLUMN IF NOT EXISTS resolved_by text;
+CREATE INDEX IF NOT EXISTS order_view_unresolved_idx
+    ON order_view_diagnostics(topic,partition,offset_no) WHERE resolved_at IS NULL;
+
 ALTER TABLE order_views ADD COLUMN IF NOT EXISTS seen_version bigint NOT NULL DEFAULT 0;
 UPDATE order_views o SET seen_version=(
     SELECT max(h.version) FROM order_view_history h WHERE h.order_id=o.order_id

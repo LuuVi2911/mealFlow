@@ -191,7 +191,7 @@ func (s *Store) complete(ctx context.Context) bool {
 	defer conn.Release()
 	var complete bool
 	err = conn.QueryRow(ctx, `SELECT (SELECT order_id FROM order_views WHERE seen_version>version ORDER BY order_id LIMIT 1) IS NULL
-		AND NOT EXISTS(SELECT 1 FROM order_view_diagnostics)`).Scan(&complete)
+		AND NOT EXISTS(SELECT 1 FROM order_view_diagnostics WHERE resolved_at IS NULL)`).Scan(&complete)
 	return err == nil && complete
 }
 
