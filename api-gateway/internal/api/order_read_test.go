@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +17,10 @@ import (
 )
 
 func TestOrderQueryCanary(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
 	now := time.Now()
 	tokens, err := fixtures.New(now)
 	if err != nil {
@@ -43,6 +50,7 @@ func TestOrderQueryCanary(t *testing.T) {
 		}
 		if fresh.Load() {
 			w.Header().Set("X-Order-Query-Fresh", "true")
+			w.Header().Set("X-Order-Query-Source", "standby")
 		}
 		w.Header().Set("X-Fixture-Read", "query")
 		w.WriteHeader(int(queryStatus.Load()))
@@ -68,7 +76,7 @@ func TestOrderQueryCanary(t *testing.T) {
 		req.Header.Set("X-Order-Query-Fresh", "true")
 		res := httptest.NewRecorder()
 		gateway.ServeHTTP(res, req)
-		if res.Code != status || res.Header().Get("X-Fixture-Read") != owner || res.Header().Get("X-Order-Query-Fresh") != "" {
+		if res.Code != status || res.Header().Get("X-Fixture-Read") != owner || res.Header().Get("X-Order-Query-Fresh") != "" || res.Header().Get("X-Order-Query-Source") != "" {
 			t.Fatalf("read got status=%d owner=%s, want status=%d owner=%s", res.Code, res.Header().Get("X-Fixture-Read"), status, owner)
 		}
 	}
@@ -86,4 +94,12 @@ func TestOrderQueryCanary(t *testing.T) {
 	query.Close()
 	commandStatus.Store(200)
 	send("GET", "/orders", "command", 200)
+	for _, field := range []string{`"source":"standby"`, `"reason":"unconfirmed"`, `"reason":"query_status"`, `"reason":"transport"`} {
+		if !strings.Contains(logs.String(), field) {
+			t.Errorf("missing route telemetry %s", field)
+		}
+	}
+	if strings.Contains(logs.String(), tokens.Valid) {
+		t.Fatal("logged customer token")
+	}
 }
