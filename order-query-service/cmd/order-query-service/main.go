@@ -201,22 +201,44 @@ func consume(ctx context.Context, store *projection.Store, brokers []string, bou
 	}
 	defer client.CloseAllowingRebalance()
 	for ctx.Err() == nil {
-		fetch := client.PollRecords(ctx, 1)
-		if err := fetch.Err(); err != nil {
+		fetch := client.PollRecords(ctx, 32)
+		err := processBatch(ctx, fetch, store.Consume, client.CommitRecords)
+		client.AllowRebalance()
+		if err != nil {
 			return err
 		}
-		for _, record := range fetch.Records() {
-			work, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err := store.Consume(work, record)
-			if err == nil {
-				err = client.CommitRecords(work, record)
-			}
-			cancel()
-			if err != nil {
-				return err
-			}
-		}
-		client.AllowRebalance()
 	}
 	return nil
+}
+
+// Commit only the last durable record of each partition. A failed partition
+// must restart at its first unprocessed offset even if other partitions advance.
+func processBatch(ctx context.Context, fetch kgo.Fetches, apply func(context.Context, *kgo.Record) error, commit func(context.Context, ...*kgo.Record) error) error {
+	if err := fetch.Err(); err != nil {
+		return err
+	}
+	var durable []*kgo.Record
+	var failure error
+	fetch.EachPartition(func(partition kgo.FetchTopicPartition) {
+		var last *kgo.Record
+		for _, record := range partition.Records {
+			work, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := apply(work, record)
+			cancel()
+			if err != nil {
+				failure = errors.Join(failure, err)
+				break
+			}
+			last = record
+		}
+		if last != nil {
+			durable = append(durable, last)
+		}
+	})
+	if len(durable) == 0 {
+		return failure
+	}
+	work, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return errors.Join(failure, commit(work, durable...))
 }
