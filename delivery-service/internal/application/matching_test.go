@@ -17,6 +17,87 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+func TestDispatchSkipsEmptyZone(t *testing.T) {
+    t.Run("one worker",func(t *testing.T){checkEmptyZone(t,1)})
+    t.Run("two workers",func(t *testing.T){checkEmptyZone(t,2)})
+}
+
+func checkEmptyZone(t *testing.T,workers int) {
+    t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	database := testutil.NewDatabase(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	clock := func(context.Context, *db.Queries) (time.Time, error) { return now, nil }
+	driver := uuid.New()
+	availability := application.NewAvailability(database.Store, clock)
+	if err := availability.Seed(ctx, []domain.DriverSeed{{DriverID: driver, ZoneID: "B"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := availability.Set(ctx, driver, domain.Available); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../../cmd/delivery-service/testdata/delivery-request-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, _, err := events.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intake := application.NewIntake(database.Store, clock)
+	for offset := range 11 {
+		zone := "A"
+		if offset == 10 {
+			zone = "B"
+			now = now.Add(time.Millisecond)
+		}
+		event.EventID = uuid.NewString()
+		event.OrderID = uuid.NewString()
+		event.AggregateID = event.OrderID
+		event.PartitionKey = event.OrderID
+		event.Payload, err = json.Marshal(domain.DeliveryRequest{PickupID: "REST_01", PickupZone: zone, DestinationZone: "B", RouteVersion: 1, DeliveryRef: uuid.New()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := intake.Consume(ctx, domain.BrokerRecord{Topic: events.OrderTopic, Key: []byte(event.OrderID), Value: value, Offset: int64(offset)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	done := make(chan error, workers)
+    for range workers {
+        go func() { done <- application.NewMatcher(database.Store, clock).Run(worker) }()
+    }()
+	ticker := time.NewTicker(20*time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var offered int
+		if err := database.Runtime.QueryRow(ctx, "SELECT count(*) FROM delivery_offers WHERE status='PENDING' AND driver_id=$1", driver).Scan(&offered); err != nil {
+			t.Fatal(err)
+		}
+		if offered == 1 {
+			stop()
+			break
+		}
+		select {
+		case <-worker.Done():
+			t.Fatal("stocked zone waited three seconds behind empty zone")
+		case <-ticker.C:
+		}
+	}
+	for range workers {
+        if err := <-done; err != nil {
+            t.Fatal(err)
+        }
+    }
+}
+
 func TestDispatchContention(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()

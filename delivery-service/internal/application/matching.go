@@ -19,6 +19,14 @@ import (
 
 const matchRetry = 500 * time.Millisecond
 
+type matchResult uint8
+
+const (
+	noWork matchResult = iota
+	rescheduled
+	offered
+)
+
 type Matcher struct {
 	store *repository.Store
 	clock Clock
@@ -34,7 +42,12 @@ func NewMatcher(store *repository.Store, clock Clock) *Matcher {
 // MatchOne processes at most one waiting delivery. The caller never holds a
 // transaction while waiting for a driver response or publishing to Kafka.
 func (m *Matcher) MatchOne(ctx context.Context) (bool, error) {
-	matched := false
+	result, err := m.matchOne(ctx)
+	return result == offered, err
+}
+
+func (m *Matcher) matchOne(ctx context.Context) (matchResult, error) {
+	result := noWork
 	err := m.store.WithTx(ctx, func(q *db.Queries) error {
 		now, err := m.clock(ctx, q)
 		if err != nil {
@@ -62,7 +75,8 @@ func (m *Matcher) MatchOne(ctx context.Context) (bool, error) {
 		}
 		driver, err := q.LockEligibleDriver(ctx, db.LockEligibleDriverParams{ZoneID: delivery.PickupZone, DeliveryID: delivery.ID, RoundNo: delivery.RoundNo})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return m.backoff(ctx, q, delivery)
+			result, err = m.backoff(ctx, q, delivery)
+			return err
 		}
 		if err != nil {
 			return err
@@ -77,34 +91,34 @@ func (m *Matcher) MatchOne(ctx context.Context) (bool, error) {
 		if err := reserveOffer(ctx, q, delivery, driver.DriverID, now.UTC()); err != nil {
 			return err
 		}
-		matched = true
+		result = offered
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("match delivery: %w", err)
+		return noWork, fmt.Errorf("match delivery: %w", err)
 	}
-	return matched, nil
+	return result, nil
 }
 
-func (m *Matcher) backoff(ctx context.Context, q *db.Queries, delivery db.Delivery) error {
+func (m *Matcher) backoff(ctx context.Context, q *db.Queries, delivery db.Delivery) (matchResult, error) {
 	now, err := m.clock(ctx, q)
 	if err != nil {
-		return err
+		return noWork, err
 	}
 	if !now.Before(delivery.DispatchDeadline.Time) {
-		return nil
+		return noWork, nil
 	}
 	round := delivery.RoundNo
 	// Ordinary MVCC reads can see a temporarily locked AVAILABLE driver. Keep
 	// the same round in that case, so contention cannot exhaust the pool.
 	untried, err := q.HasUntriedCandidate(ctx, db.HasUntriedCandidateParams{ZoneID: delivery.PickupZone, DeliveryID: delivery.ID, RoundNo: round})
 	if err != nil {
-		return err
+		return noWork, err
 	}
 	if !untried {
 		attempted, err := q.HasRoundOffers(ctx, db.HasRoundOffersParams{DeliveryID: delivery.ID, RoundNo: round})
 		if err != nil {
-			return err
+			return noWork, err
 		}
 		if attempted {
 			round++
@@ -114,7 +128,10 @@ func (m *Matcher) backoff(ctx context.Context, q *db.Queries, delivery db.Delive
 	if delivery.DispatchDeadline.Time.Before(next) {
 		next = delivery.DispatchDeadline.Time
 	}
-	return q.ScheduleMatch(ctx, db.ScheduleMatchParams{NextMatchAt: repository.Timestamp(next), RoundNo: round, DeliveryID: delivery.ID})
+	if err := q.ScheduleMatch(ctx, db.ScheduleMatchParams{NextMatchAt: repository.Timestamp(next), RoundNo: round, DeliveryID: delivery.ID}); err != nil {
+		return noWork, err
+	}
+	return rescheduled, nil
 }
 
 func reserveOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, driver uuid.UUID, now time.Time) error {
@@ -149,18 +166,28 @@ func reserveOffer(ctx context.Context, q *db.Queries, delivery db.Delivery, driv
 }
 
 func (m *Matcher) Run(ctx context.Context) error {
+	const maxReschedules = 16
+	deferred := 0
 	ticker := time.NewTicker(matchRetry)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-		matched, err := m.MatchOne(attempt)
+		result, err := m.matchOne(attempt)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "delivery matching retry scheduled")
 		}
-		if matched {
+		if result == offered {
+			deferred = 0
 			continue
 		}
+		// A rescheduled row is no longer due. Give other zones a turn before
+		// sleeping, but bound the scan when every zone lacks drivers.
+		deferred++
+		if result == rescheduled && deferred < maxReschedules {
+			continue
+		}
+		deferred = 0
 		select {
 		case <-ctx.Done():
 			return nil
