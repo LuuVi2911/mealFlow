@@ -17,6 +17,68 @@ import (
 	"github.com/LuuVi2911/mealFlow/contracts/auth/v1/fixtures"
 )
 
+func TestBoundedBodyAdmission(t *testing.T) {
+	tokens, err := fixtures.New(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := auth.NewVerifier(tokens.PublicKey, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notifications/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	traffic := api.DefaultTrafficConfig()
+	traffic.OrdinaryConcurrency = 1
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: allUpstreams(target), Traffic: &traffic, MaxBodyBytes: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.BeginDrain()
+	send := func(method, path string, body io.Reader) int {
+		req := httptest.NewRequest(method, path, body)
+		req.Header.Set("Authorization", "Bearer "+tokens.Valid)
+		rec := httptest.NewRecorder()
+		gateway.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	defer reader.Close()
+	done := make(chan int, 1)
+	go func() { done <- send(http.MethodPost, "/auth/login", reader) }()
+	if _, err := writer.Write([]byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(http.MethodPost, "/auth/register", strings.NewReader("{}")); got != http.StatusServiceUnavailable {
+		t.Fatalf("overlapping upload status = %d", got)
+	}
+	if got := send(http.MethodGet, "/notifications/stream", nil); got != http.StatusOK {
+		t.Fatalf("stream status = %d", got)
+	}
+	if err := writer.CloseWithError(io.ErrUnexpectedEOF); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got != http.StatusBadRequest {
+		t.Fatalf("interrupted upload status = %d", got)
+	}
+	if got := send(http.MethodPost, "/auth/login", io.LimitReader(strings.NewReader("123456789"), 9)); got != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload status = %d", got)
+	}
+	if got := send(http.MethodPost, "/auth/login", strings.NewReader("{}")); got != http.StatusOK {
+		t.Fatalf("subsequent upload status = %d", got)
+	}
+}
+
 func TestGatewayTimeout(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()

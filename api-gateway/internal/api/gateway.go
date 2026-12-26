@@ -43,6 +43,7 @@ type Gateway struct {
 	queryGate      *upstreamGate
 	requestTimeout time.Duration
 	maxBodyBytes   int64
+	bodySlots      chan struct{}
 	maxHeaderBytes int
 	traffic        *traffic
 	draining       atomic.Bool
@@ -89,6 +90,7 @@ func NewGateway(config Config) (*Gateway, error) {
 	}
 	streamContext, stopStreams := context.WithCancel(context.Background())
 	g := &Gateway{verifier: config.Verifier, proxies: make(map[Service]*httputil.ReverseProxy),
+		bodySlots:     make(chan struct{}, trafficConfig.OrdinaryConcurrency),
 		streamProxies: make(map[Service]*httputil.ReverseProxy), requestTimeout: config.RequestTimeout,
 		maxBodyBytes: config.MaxBodyBytes, maxHeaderBytes: config.MaxHeaderBytes, traffic: newTraffic(trafficConfig, config.Now), streamContext: streamContext, stopStreams: stopStreams}
 	for _, service := range Services() {
@@ -232,8 +234,18 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 				r = r.WithContext(ctx)
 			}
 		}
-		if !g.prepareBody(w, r) {
-			return
+		if r.Body != nil && r.Body != http.NoBody {
+			// Keep the slot until the proxy releases the buffered request.
+			select {
+			case g.bodySlots <- struct{}{}:
+				defer func() { <-g.bodySlots }()
+			default:
+				writeUnavailable(w, r, "UPSTREAM_BUSY", 1)
+				return
+			}
+			if !g.prepareBody(w, r) {
+				return
+			}
 		}
 		if route.service == Order && route.method == http.MethodGet &&
 			(route.path == "/orders" || route.path == "/orders/{id}/history") &&
@@ -278,9 +290,6 @@ func headerSize(r *http.Request) int {
 }
 
 func (g *Gateway) prepareBody(w http.ResponseWriter, r *http.Request) bool {
-	if r.Body == nil || r.Body == http.NoBody {
-		return true
-	}
 	if r.ContentLength > g.maxBodyBytes {
 		writeError(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
 		return false
