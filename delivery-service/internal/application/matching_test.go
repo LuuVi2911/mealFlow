@@ -18,12 +18,12 @@ import (
 )
 
 func TestDispatchSkipsEmptyZone(t *testing.T) {
-    t.Run("one worker",func(t *testing.T){checkEmptyZone(t,1)})
-    t.Run("two workers",func(t *testing.T){checkEmptyZone(t,2)})
+	t.Run("one worker", func(t *testing.T) { checkEmptyZone(t, 1) })
+	t.Run("two workers", func(t *testing.T) { checkEmptyZone(t, 2) })
 }
 
-func checkEmptyZone(t *testing.T,workers int) {
-    t.Helper()
+func checkEmptyZone(t *testing.T, workers int) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	database := testutil.NewDatabase(t, ctx)
@@ -71,10 +71,10 @@ func checkEmptyZone(t *testing.T,workers int) {
 	worker, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	done := make(chan error, workers)
-    for range workers {
-        go func() { done <- application.NewMatcher(database.Store, clock).Run(worker) }()
-    }()
-	ticker := time.NewTicker(20*time.Millisecond)
+	for range workers {
+		go func() { done <- application.NewMatcher(database.Store, clock).Run(worker) }()
+	}
+	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var offered int
@@ -92,10 +92,10 @@ func checkEmptyZone(t *testing.T,workers int) {
 		}
 	}
 	for range workers {
-        if err := <-done; err != nil {
-            t.Fatal(err)
-        }
-    }
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestDispatchContention(t *testing.T) {
