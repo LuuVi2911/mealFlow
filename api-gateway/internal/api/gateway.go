@@ -246,12 +246,16 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 		}
 		defer release()
 		gate := g.traffic.upstreams[route.service]
-		permit, allowed := gate.circuit.admit(g.traffic.now())
+		breaker := gate.circuit
+		if route.stream {
+			breaker = gate.streamCircuit
+		}
+		permit, allowed := breaker.admit(g.traffic.now())
 		if !allowed {
-			writeUnavailable(w, r, "CIRCUIT_OPEN", gate.circuit.retryAfter(g.traffic.now()))
+			writeUnavailable(w, r, "CIRCUIT_OPEN", breaker.retryAfter(g.traffic.now()))
 			return
 		}
-		attempt := &proxyAttempt{gate: gate, permit: permit, stream: route.stream, now: g.traffic.now}
+		attempt := &proxyAttempt{gate: gate, breaker: breaker, permit: permit, stream: route.stream, now: g.traffic.now}
 		defer attempt.finish(neutral)
 		r = r.WithContext(context.WithValue(r.Context(), attemptKey{}, attempt))
 		proxy := g.proxies[route.service]
