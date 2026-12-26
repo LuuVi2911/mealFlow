@@ -139,7 +139,7 @@ func TestProjectionReplay(t *testing.T) {
 	send(raw)
 	poll(raw)
 	poison := []byte{0xff}
-	send(poison)
+	bad := send(poison)
 	poll(poison)
 	var saved []byte
 	if err := pool.QueryRow(ctx, "SELECT event_bytes FROM order_view_diagnostics").Scan(&saved); err != nil || !bytes.Equal(saved, poison) {
@@ -166,6 +166,42 @@ func TestProjectionReplay(t *testing.T) {
 	}
 	if err := store.VerifySnapshot(ctx, bytes.NewReader(encode(event))); err == nil {
 		t.Fatal("snapshot verification accepted an extra version")
+	}
+	store = projection.New(pool)
+	if err := projection.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(snapshot []byte, offset int64) error {
+		return store.ResolveDiagnostic(ctx, bytes.NewReader(snapshot), bad.Partition, offset, "verified against Command")
+	}
+	if err := resolve(encode(event), bad.Offset); err == nil {
+		t.Fatal("resolved a diagnostic against an incomplete snapshot")
+	}
+	if err := resolve(expected, bad.Offset+1); err == nil {
+		t.Fatal("resolved an unknown coordinate")
+	}
+	if err := resolve(expected, bad.Offset); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolve(expected, bad.Offset); err == nil {
+		t.Fatal("overwrote the resolution")
+	}
+	var reason string
+	if err := pool.QueryRow(ctx, "SELECT event_bytes, resolution FROM order_view_diagnostics WHERE partition=$1 AND offset_no=$2", bad.Partition, bad.Offset).Scan(&saved, &reason); err != nil || !bytes.Equal(saved, poison) || reason != "verified against Command" {
+		t.Fatalf("diagnostic audit missing: %v", err)
+	}
+	// A later bad record must still block reads after the first was resolved.
+	next := send(poison)
+	poll(poison)
+	var pending int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM order_view_diagnostics WHERE resolved_at IS NULL").Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("pending diagnostics = %d, err=%v", pending, err)
+	}
+	if err := resolve(expected, next.Offset); err != nil {
+		t.Fatal(err)
+	}
+	if err := projection.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
 	}
 	history, err := store.History(ctx, customer, order)
 	if err != nil || len(history) != 2 || history[0].Version != 1 || history[1].Version != 2 {

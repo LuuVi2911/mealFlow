@@ -248,6 +248,16 @@ use Query while its publication, projection, and replica checks pass. The
 Gateway falls back to Command when Query is unavailable or cannot serve a
 fresh result. Remove `GATEWAY_ORDER_QUERY_URL` and restart Gateway to roll back.
 
+For a quarantined Order record, route reads to Command and inspect the saved
+topic, partition, offset and original bytes. Repair any missing projection
+versions and verify a fresh Command export at the same boundary. With the
+operator migration credentials, run
+`order-query-service resolve PARTITION OFFSET "reviewed reason" < snapshot.jsonl`.
+Use an audit reason without customer data. This records the database login,
+time and disposition for one unresolved coordinate in the same transaction
+as snapshot verification. Repeat verification before restoring canary reads.
+Other unresolved records, version gaps and lag still block offloading.
+
 To isolate archive consumption, provision its role with
 `scripts/bootstrap-order-archive-role.sql`. Run `order-service archive-worker`
 with `ORDER_ARCHIVE_DATABASE_URL` and `ORDER_KAFKA_BROKERS`, then switch Command
