@@ -32,11 +32,14 @@ type rebuildFixture struct {
 	validationProceed chan struct{}
 }
 
-func (f *rebuildFixture) IndexInto(ctx context.Context, index string, doc domain.SearchDocument) error {
-	if doc.FoodID == f.omit {
-		return nil
+func (f *rebuildFixture) IndexBatch(ctx context.Context, index string, docs []domain.SearchDocument) error {
+	batch := make([]domain.SearchDocument, 0, len(docs))
+	for _, doc := range docs {
+		if doc.FoodID != f.omit {
+			batch = append(batch, doc)
+		}
 	}
-	if err := f.Client.IndexInto(ctx, index, doc); err != nil {
+	if err := f.Client.IndexBatch(ctx, index, batch); err != nil {
 		return err
 	}
 	if f.started != nil {

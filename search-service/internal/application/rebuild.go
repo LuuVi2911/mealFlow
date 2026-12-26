@@ -17,7 +17,7 @@ type RebuildIndex interface {
 	EnsureIndex(context.Context) error
 	AliasTarget(context.Context) (string, error)
 	CreateRebuildIndex(context.Context, string) error
-	IndexInto(context.Context, string, domain.SearchDocument) error
+	IndexBatch(context.Context, string, []domain.SearchDocument) error
 	VerifyDocuments(context.Context, string, []domain.SearchDocument) error
 	CountDocuments(context.Context, string, bool) (int64, error)
 	VerifySample(context.Context, string, domain.SearchDocument) error
@@ -196,10 +196,8 @@ func visitDocuments(ctx context.Context, q *db.Queries, after, through int64, vi
 
 func (r *Rebuilder) writeRange(ctx context.Context, q *db.Queries, target string, after, through int64, verify bool) error {
 	return visitDocuments(ctx, q, after, through, func(docs []domain.SearchDocument) error {
-		for _, doc := range docs {
-			if err := r.index.IndexInto(ctx, target, doc); err != nil {
-				return err
-			}
+		if err := r.index.IndexBatch(ctx, target, docs); err != nil {
+			return err
 		}
 		if verify {
 			return r.index.VerifyDocuments(ctx, target, docs)
