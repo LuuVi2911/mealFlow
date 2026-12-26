@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"time"
@@ -30,11 +31,38 @@ func newTransport(headerTimeout time.Duration, maxConnections int) *http.Transpo
 	}
 }
 
-type retryTransport struct{ base http.RoundTripper }
+type retryTransport struct {
+	fresh, reads *http.Transport
+}
+
+func newRetryTransport(timeout time.Duration, limit int) *retryTransport {
+	fresh := newTransport(timeout, limit)
+	reads := fresh.Clone()
+	reads.DisableKeepAlives = false
+	reads.MaxIdleConnsPerHost = limit
+	reads.IdleConnTimeout = 30 * time.Second
+	return &retryTransport{fresh: fresh, reads: reads}
+}
+
+// net/http can retry a failed reused connection internally. Count both its
+// attempts and our explicit retry against the same request budget.
+func (a *proxyAttempt) limitReadAttempts(ctx context.Context, cancel context.CancelFunc) context.Context {
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) {
+			a.readAttempts++
+			if a.readAttempts > 2 {
+				cancel()
+			}
+		},
+	})
+}
 
 func (t *retryTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := t.base.RoundTrip(request)
-	if err == nil || request.Method != http.MethodGet || (request.Body != nil && request.Body != http.NoBody) || request.Context().Err() != nil {
+	if request.Method != http.MethodGet || (request.Body != nil && request.Body != http.NoBody) {
+		return t.fresh.RoundTrip(request)
+	}
+	response, err := t.reads.RoundTrip(request)
+	if err == nil || request.Context().Err() != nil || request.Context().Value(attemptKey{}).(*proxyAttempt).readAttempts >= 2 {
 		return response, err
 	}
 	if response != nil && response.Body != nil {
@@ -47,7 +75,7 @@ func (t *retryTransport) RoundTrip(request *http.Request) (*http.Response, error
 		return nil, request.Context().Err()
 	case <-timer.C:
 	}
-	return t.base.RoundTrip(request.Clone(request.Context()))
+	return t.fresh.RoundTrip(request.Clone(request.Context()))
 }
 
 func isTimeout(err error) bool {

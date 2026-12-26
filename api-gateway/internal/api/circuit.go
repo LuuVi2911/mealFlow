@@ -115,12 +115,13 @@ func (c *circuit) retryAfter(now time.Time) int {
 
 type attemptKey struct{}
 type proxyAttempt struct {
-	once    sync.Once
-	gate    *upstreamGate
-	breaker *circuit
-	permit  permit
-	now     func() time.Time
-	stream  bool
+	readAttempts int
+	once         sync.Once
+	gate         *upstreamGate
+	breaker      *circuit
+	permit       permit
+	now          func() time.Time
+	stream       bool
 }
 
 func (a *proxyAttempt) finish(result outcome) {

@@ -100,7 +100,7 @@ func NewGateway(config Config) (*Gateway, error) {
 			return nil, fmt.Errorf("invalid fixed upstream for %s", service)
 		}
 		copyURL := *target
-		g.proxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: &retryTransport{base: newTransport(config.RequestTimeout, trafficConfig.OrdinaryConcurrency)}}, false)
+		g.proxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: newRetryTransport(config.RequestTimeout, trafficConfig.OrdinaryConcurrency)}, false)
 		g.streamProxies[service] = newProxy(service, &copyURL, &circuitTransport{service: service, base: newTransport(config.StreamHandshakeTimeout, trafficConfig.StreamConcurrency)}, true)
 	}
 	if config.OrderQuery != nil {
@@ -269,6 +269,11 @@ func (g *Gateway) forward(route policy) http.HandlerFunc {
 		}
 		attempt := &proxyAttempt{gate: gate, breaker: breaker, permit: permit, stream: route.stream, now: g.traffic.now}
 		defer attempt.finish(neutral)
+		if r.Method == http.MethodGet && !route.stream && (r.Body == nil || r.Body == http.NoBody) {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			r = r.WithContext(attempt.limitReadAttempts(ctx, cancel))
+		}
 		r = r.WithContext(context.WithValue(r.Context(), attemptKey{}, attempt))
 		proxy := g.proxies[route.service]
 		if route.stream {
