@@ -64,6 +64,24 @@ func (s *OutboxSession) Next(ctx context.Context) (OutboxRecord, error) {
 	}, nil
 }
 
+// NextBatch takes only the earliest pending event per key. A failed send can
+// therefore never leave a later version of the same order ahead of its retry.
+func (s *OutboxSession) NextBatch(ctx context.Context) ([]OutboxRecord, error) {
+	rows, err := s.queries.PendingOutboxBatch(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read outbox batch: %w", err)
+	}
+	records := make([]OutboxRecord, 0, len(rows))
+	for _, row := range rows {
+		// The schema binds partition_key to aggregate_id, the leading sort key.
+		if len(records) > 0 && records[len(records)-1].Key == row.PartitionKey {
+			continue
+		}
+		records = append(records, OutboxRecord{EventID: row.EventID, Topic: row.Topic, Key: row.PartitionKey, Bytes: row.EventBytes})
+	}
+	return records, nil
+}
+
 func (s *OutboxSession) MarkPublished(ctx context.Context, eventID uuid.UUID) error {
 	count, err := s.queries.MarkEventPublished(ctx, eventID)
 	if err != nil {

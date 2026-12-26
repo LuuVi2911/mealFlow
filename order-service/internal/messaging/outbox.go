@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/LuuVi2911/mealFlow/order-service/internal/repository"
-	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -131,18 +130,18 @@ func (p *Publisher) runSession(ctx context.Context) (progressed bool, err error)
 			lastAlert = time.Now()
 		}
 		read, done := context.WithTimeout(ctx, queryTimeout)
-		record, err := session.Next(read)
+		records, err := session.NextBatch(read)
 		done()
-		if errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
+			return progressed, err
+		}
+		if len(records) == 0 {
 			if !wait(ctx, p.pollInterval) {
 				return progressed, nil
 			}
 			continue
 		}
-		if err != nil {
-			return progressed, err
-		}
-		if err := p.publish(ctx, session, record); err != nil {
+		if err := p.publishBatch(ctx, session, records); err != nil {
 			return progressed, err
 		}
 		progressed = true
@@ -163,17 +162,37 @@ func (p *Publisher) reportBacklog(ctx context.Context, session *repository.Outbo
 	return nil
 }
 
-func (p *Publisher) publish(ctx context.Context, session *repository.OutboxSession, record repository.OutboxRecord) error {
-	produce, cancel := context.WithTimeout(ctx, sendTimeout)
-	err := p.client.ProduceSync(produce, &kgo.Record{
-		Topic: record.Topic,
-		Key:   []byte(record.Key),
-		Value: record.Bytes,
-	}).FirstErr()
-	cancel()
-	if err != nil {
-		return fmt.Errorf("publish outbox event: %w", err)
+func (p *Publisher) publishBatch(ctx context.Context, session *repository.OutboxSession, records []repository.OutboxRecord) error {
+	events := make([]*kgo.Record, len(records))
+	// Acknowledgements can arrive in a different order across partitions.
+	pending := make(map[*kgo.Record]repository.OutboxRecord, len(records))
+	for i, record := range records {
+		events[i] = &kgo.Record{Topic: record.Topic, Key: []byte(record.Key), Value: record.Bytes}
+		pending[events[i]] = record
 	}
+	produce, cancel := context.WithTimeout(ctx, sendTimeout)
+	results := p.client.ProduceSync(produce, events...)
+	cancel()
+	if len(results) != len(records) {
+		return errors.New("incomplete outbox acknowledgements")
+	}
+	for _, result := range results {
+		if result.Err != nil {
+			return fmt.Errorf("publish outbox event: %w", result.Err)
+		}
+		record, ok := pending[result.Record]
+		if !ok {
+			return errors.New("unknown outbox acknowledgement")
+		}
+		delete(pending, result.Record)
+		if err := p.markAcknowledged(ctx, session, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) markAcknowledged(ctx context.Context, session *repository.OutboxSession, record repository.OutboxRecord) error {
 	if p.afterAck != nil {
 		if err := p.afterAck(ctx, record); err != nil {
 			return &interruptedPublish{cause: err}

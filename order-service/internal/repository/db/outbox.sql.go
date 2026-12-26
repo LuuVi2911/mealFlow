@@ -65,6 +65,46 @@ func (q *Queries) OldestPendingAge(ctx context.Context) (float64, error) {
 	return age_seconds, err
 }
 
+const pendingOutboxBatch = `-- name: PendingOutboxBatch :many
+SELECT event_id, topic, partition_key, event_bytes
+FROM outbox_events
+WHERE published_at IS NULL
+ORDER BY aggregate_id, aggregate_version, ordinal
+LIMIT 16
+`
+
+type PendingOutboxBatchRow struct {
+	EventID      uuid.UUID
+	Topic        string
+	PartitionKey string
+	EventBytes   []byte
+}
+
+func (q *Queries) PendingOutboxBatch(ctx context.Context) ([]PendingOutboxBatchRow, error) {
+	rows, err := q.db.Query(ctx, pendingOutboxBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingOutboxBatchRow
+	for rows.Next() {
+		var i PendingOutboxBatchRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.Topic,
+			&i.PartitionKey,
+			&i.EventBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const tryOutboxLeadership = `-- name: TryOutboxLeadership :one
 SELECT pg_try_advisory_lock($1::bigint)::boolean AS acquired
 `
