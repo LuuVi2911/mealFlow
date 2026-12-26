@@ -18,6 +18,48 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestSearchLiveAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		status, searches, lookups int
+	}{
+		{"healthy", 200, 1, 0},
+		{"missing alias", 404, 2, 1},
+		{"outage", 503, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var searches, lookups int
+			transport, err := elastictransport.New(elastictransport.Config{
+				URLs:         []*url.URL{{Scheme: "http", Host: "fixture.invalid"}},
+				DisableRetry: true,
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					switch r.URL.Path {
+					case "/_alias/" + Alias:
+						lookups++
+						return response(r, 200, `{"replacement":{"aliases":{"mealflow-foods":{}}}}`), nil
+					case "/" + Alias + "/_search":
+						searches++
+						if searches == 1 && tc.status != 200 {
+							return response(r, tc.status, `{"error":{}}`), nil
+						}
+						return response(r, 200, `{"hits":{"hits":[]}}`), nil
+					default:
+						t.Fatalf("unexpected request %s", r.URL.Path)
+						return nil, nil
+					}
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = (&Client{transport: transport}).Search(t.Context(), Query{Limit: 10})
+			if (err != nil) != (tc.status == 503) || searches != tc.searches || lookups != tc.lookups {
+				t.Fatalf("searches=%d lookups=%d err=%v", searches, lookups, err)
+			}
+		})
+	}
+}
+
 func TestExternalVersionWrite(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
