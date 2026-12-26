@@ -41,6 +41,67 @@ func TestStandbyBackoff(t *testing.T) {
 	}
 }
 
+func TestIndependentOutboxBatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	db := testutil.NewDatabase(t, ctx)
+	drafts := application.NewDrafts(db.Store, nil)
+	var edited uuid.UUID
+	for i := range 3 {
+		id := uuid.NewString()
+		actor := application.RequestIdentity{CustomerID: uuid.New(), RequestID: id, CorrelationID: id}
+		draft, err := drafts.Create(ctx, actor, domain.DraftData{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			edited = draft.OrderID
+			note := "edited"
+			actor.RequestID = uuid.NewString()
+			if _, err := drafts.Edit(ctx, actor, edited, domain.DraftPatch{ExpectedVersion: 1, RestaurantNote: &note}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	session, err := db.Store.TryOutboxLeadership(ctx)
+	if err != nil || session == nil {
+		t.Fatalf("acquire publisher: %v", err)
+	}
+	defer session.Close(ctx)
+	batch, err := session.NextBatch(ctx)
+	if err != nil || len(batch) != 3 {
+		t.Fatalf("independent batch length %d: %v", len(batch), err)
+	}
+	client, err := NewKafkaClient(testutil.KafkaBrokers(t, ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	publisher := NewPublisher(db.Store, client)
+	crash := errors.New("stop after first acknowledgement")
+	publisher.afterAck = func(context.Context, repository.OutboxRecord) error { return crash }
+	if err := publisher.publishBatch(ctx, session, batch); !errors.Is(err, crash) {
+		t.Fatalf("unexpected publication result %v", err)
+	}
+	assertCount(t, ctx, db.Runtime, "SELECT count(*) FROM outbox_events WHERE published_at IS NULL", 4)
+	publisher.afterAck = nil
+	if err := publisher.publishBatch(ctx, session, batch); err != nil {
+		t.Fatal(err)
+	}
+	next, err := session.NextBatch(ctx)
+	if err != nil || len(next) != 1 || next[0].Key != edited.String() {
+		t.Fatalf("remaining batch length %d: %v", len(next), err)
+	}
+	event, _, err := events.Decode(next[0].Bytes)
+	if err != nil || event.AggregateVersion != 2 {
+		t.Fatalf("unexpected remaining version %d: %v", event.AggregateVersion, err)
+	}
+	if err := publisher.publishBatch(ctx, session, next); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, ctx, db.Runtime, "SELECT count(*) FROM outbox_events WHERE published_at IS NULL", 0)
+}
+
 func TestDraftOutboxRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
