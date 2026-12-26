@@ -104,6 +104,7 @@ func (b *bucketRegistry) take(now time.Time, key string, rate RateLimit) (bool, 
 type upstreamGate struct {
 	ordinary, stream chan struct{}
 	circuit          *circuit
+	streamCircuit    *circuit
 	timeouts         atomic.Uint64
 }
 type traffic struct {
@@ -124,7 +125,8 @@ func newTraffic(config TrafficConfig, now func() time.Time) *traffic {
 	for _, service := range Services() {
 		t.upstreams[service] = &upstreamGate{
 			ordinary: make(chan struct{}, config.OrdinaryConcurrency), stream: make(chan struct{}, config.StreamConcurrency),
-			circuit: &circuit{service: service, threshold: config.BreakerFailures, openFor: config.BreakerOpen},
+			circuit:       &circuit{service: service, threshold: config.BreakerFailures, openFor: config.BreakerOpen},
+			streamCircuit: &circuit{service: service, threshold: config.BreakerFailures, openFor: config.BreakerOpen},
 		}
 	}
 	return t

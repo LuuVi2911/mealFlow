@@ -17,6 +17,61 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestStreamFailuresLeaveInboxAvailable(t *testing.T) {
+	now := time.Now()
+	tokens, err := fixtures.New(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := auth.NewVerifier(tokens.PublicKey, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notifications/stream" {
+			attempts.Add(1)
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "STREAM_UNAVAILABLE", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := api.NewGateway(api.Config{Verifier: verifier, Upstreams: allUpstreams(target), Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.BeginDrain()
+	send := func(path string) int {
+		t.Helper()
+		token, err := tokens.Issue(uuid.NewString(), auth.Customer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		gateway.ServeHTTP(response, req)
+		return response.Code
+	}
+	for range 5 {
+		if got := send("/notifications/stream"); got != http.StatusServiceUnavailable {
+			t.Fatalf("stream status = %d", got)
+		}
+	}
+	if got := send("/notifications"); got != http.StatusOK {
+		t.Fatalf("inbox status = %d after stream failures", got)
+	}
+	if got := send("/notifications/stream"); got != http.StatusServiceUnavailable || attempts.Load() != 5 {
+		t.Fatalf("open stream circuit returned %d after %d upstream calls", got, attempts.Load())
+	}
+}
+
 func TestGatewayTrafficControls(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(time.Now().Truncate(time.Second).UnixNano())

@@ -115,15 +115,16 @@ func (c *circuit) retryAfter(now time.Time) int {
 
 type attemptKey struct{}
 type proxyAttempt struct {
-	once   sync.Once
-	gate   *upstreamGate
-	permit permit
-	now    func() time.Time
-	stream bool
+	once    sync.Once
+	gate    *upstreamGate
+	breaker *circuit
+	permit  permit
+	now     func() time.Time
+	stream  bool
 }
 
 func (a *proxyAttempt) finish(result outcome) {
-	a.once.Do(func() { a.gate.circuit.complete(a.permit, result, a.now()) })
+	a.once.Do(func() { a.breaker.complete(a.permit, result, a.now()) })
 }
 
 type circuitTransport struct {

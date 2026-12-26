@@ -56,7 +56,7 @@ func (g *Gateway) tryOrderQuery(w http.ResponseWriter, r *http.Request) bool {
 	if !allowed {
 		return false
 	}
-	attempt := &proxyAttempt{gate: gate, permit: permit, now: g.traffic.now}
+	attempt := &proxyAttempt{gate: gate, breaker: gate.circuit, permit: permit, now: g.traffic.now}
 	defer attempt.finish(neutral)
 	var fallback bool
 	ctx := context.WithValue(r.Context(), attemptKey{}, attempt)
