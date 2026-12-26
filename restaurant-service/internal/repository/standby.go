@@ -70,10 +70,13 @@ func browse[T any](ctx context.Context, s *Store, read func(context.Context, *db
 		c, err := dbpool.Acquire(probe, s.reader)
 		if err == nil {
 			q := db.New(c)
+			started := time.Now()
 			lag, probeErr := q.BrowseLag(probe, s.source)
-			if probeErr == nil && freshHeartbeat(time.Duration(lag)*time.Microsecond) {
+			age := time.Duration(lag) * time.Microsecond
+			if probeErr == nil && freshHeartbeat(age) {
 				row, readErr := read(probe, q)
-				if readErr == nil || errors.Is(readErr, pgx.ErrNoRows) {
+				// Include the probe and read in the age bound, even for a missing row.
+				if (readErr == nil || errors.Is(readErr, pgx.ErrNoRows)) && freshHeartbeat(age+time.Since(started)) {
 					c.Release()
 					cancel()
 					s.replicaReads.Add(1)

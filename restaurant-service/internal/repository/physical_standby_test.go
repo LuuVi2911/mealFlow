@@ -85,6 +85,32 @@ func TestPhysicalStandby(t *testing.T) {
 	if store.fallbacks.Load() != 1 {
 		t.Fatal("missing telemetry did not use primary")
 	}
+	// Cross the freshness limit during a read while the probe still has time left.
+	wait(func() bool {
+		age, err := db.New(reader).BrowseLag(ctx, store.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return age >= 1900000 && age < 1980000
+	})
+	reads := 0
+	_, err := browse(ctx, store, func(probe context.Context, q *db.Queries) (db.GetPublicRestaurantRow, error) {
+		reads++
+		row, err := q.GetPublicRestaurant(probe, restaurant)
+		if reads == 1 && err == nil {
+			timer := time.NewTimer(120 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-probe.Done():
+				return row, probe.Err()
+			}
+		}
+		return row, err
+	})
+	if err != nil || reads != 2 || store.fallbacks.Load() != 2 {
+		t.Fatalf("read crossed freshness limit: reads=%d fallbacks=%d err=%v", reads, store.fallbacks.Load(), err)
+	}
 	wait(func() bool {
 		age, err := db.New(reader).BrowseLag(ctx, store.source)
 		if err != nil {
@@ -93,7 +119,7 @@ func TestPhysicalStandby(t *testing.T) {
 		return age > 2000000
 	})
 	menu(1200)
-	if store.fallbacks.Load() != 2 {
+	if store.fallbacks.Load() != 3 {
 		t.Fatal("stale telemetry did not use primary")
 	}
 	if _, err := store.heartbeat(ctx); err != nil {
@@ -128,7 +154,7 @@ func TestPhysicalStandby(t *testing.T) {
 	}
 	menu(1500)
 	quote, err := store.QuoteSnapshot(ctx, restaurant, []uuid.UUID{food}, time.Now())
-	if err != nil || len(quote.Foods) != 1 || quote.Foods[0].UnitPriceMinor != 1500 || store.fallbacks.Load() != 3 {
+	if err != nil || len(quote.Foods) != 1 || quote.Foods[0].UnitPriceMinor != 1500 || store.fallbacks.Load() != 4 {
 		t.Fatalf("stale quote %+v %v", quote, err)
 	}
 	t.Log("two fresh replica reads, paused price 1200, primary fallback and quote 1500")
