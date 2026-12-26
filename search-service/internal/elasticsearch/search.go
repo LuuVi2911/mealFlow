@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,6 +36,11 @@ type Result struct {
 func (c *Client) Search(ctx context.Context, q Query) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	page, err := c.searchIn(ctx, Alias, q, "")
+	if !errors.Is(err, errAliasMissing) {
+		return page, err
+	}
+	// Bootstrap or recover a missing alias once, within the original deadline.
 	if err := c.EnsureIndex(ctx); err != nil {
 		return Result{}, err
 	}
@@ -86,6 +92,9 @@ func (c *Client) searchIn(ctx context.Context, index string, q Query, foodID str
 	status, raw, err := readResponse(request.Do(ctx, c.transport))
 	if err != nil {
 		return Result{}, err
+	}
+	if status == 404 && index == Alias {
+		return Result{}, errAliasMissing
 	}
 	if status != 200 {
 		return Result{}, fmt.Errorf("search index status %d", status)
