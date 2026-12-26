@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -148,6 +149,10 @@ func serve(ctx context.Context) error {
 	if archivePool != nil {
 		go func() { workersDone <- consumeArchive(workerCtx, brokers, archivePool) }()
 	}
+	return supervise(ctx, server, listener, stopWorkers, workersDone, workers)
+}
+
+func supervise(ctx context.Context, server *http.Server, listener net.Listener, stopWorkers context.CancelFunc, workersDone <-chan error, workers int) error {
 	defer func() {
 		stopWorkers()
 		for range workers {
@@ -159,24 +164,33 @@ func serve(ctx context.Context) error {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	slog.Info("order HTTP server listening", "service", serviceName, "address", listener.Addr().String())
+	var workerFailure error
 	select {
 	case err := <-done:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err
+	case err := <-workersDone:
+		workers--
+		if ctx.Err() == nil {
+			workerFailure = errors.New("order worker exited unexpectedly")
+			if err != nil {
+				workerFailure = fmt.Errorf("order worker stopped: %w", err)
+			}
+		}
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			closeErr := server.Close()
-			<-done
-			return errors.Join(err, closeErr)
-		}
-		err := <-done
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
 	}
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdown); err != nil {
+		closeErr := server.Close()
+		<-done
+		return errors.Join(workerFailure, err, closeErr)
+	}
+	err := <-done
+	if errors.Is(err, http.ErrServerClosed) {
+		return workerFailure
+	}
+	return errors.Join(workerFailure, err)
 }
