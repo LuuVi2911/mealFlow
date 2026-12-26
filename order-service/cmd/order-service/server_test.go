@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,41 @@ import (
 	authfixtures "github.com/LuuVi2911/mealFlow/contracts/auth/v1/fixtures"
 	"github.com/LuuVi2911/mealFlow/order-service/internal/testutil"
 )
+
+func TestWorkerExitStopsServer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{
+		{"error", errors.New("worker failed")},
+		{"unexpected return", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			workerCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			workers := make(chan error, 2)
+			go func() {
+				<-workerCtx.Done()
+				workers <- nil
+			}()
+			workers <- tc.failure
+			err = supervise(ctx, &http.Server{}, listener, stop, workers, 2)
+			if ctx.Err() != nil || err == nil || tc.failure != nil && !errors.Is(err, tc.failure) {
+				t.Fatalf("worker exit returned %v with parent context %v", err, ctx.Err())
+			}
+			if len(workers) != 0 {
+				t.Fatal("worker results were not drained")
+			}
+		})
+	}
+}
 
 func TestOrderHTTPStartup(t *testing.T) {
 	ctx := t.Context()
