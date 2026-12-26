@@ -60,6 +60,58 @@ func TestSearchLiveAlias(t *testing.T) {
 	}
 }
 
+func TestBulkRebuildWrites(t *testing.T) {
+	target := rebuildPrefix + uuid.NewString()
+	docs := []domain.SearchDocument{{FoodID: uuid.New(), DocumentVersion: 2}, {FoodID: uuid.New(), DocumentVersion: 9, Archived: true}}
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"complete", `{"items":[{"index":{"status":201}},{"index":{"status":200}}]}`, true},
+		{"failed item", `{"errors":true,"items":[{"index":{"status":201}},{"index":{"status":429}}]}`, false},
+		{"missing item", `{"items":[{"index":{"status":201}}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			transport, err := elastictransport.New(elastictransport.Config{
+				URLs:         []*url.URL{{Scheme: "http", Host: "fixture.invalid"}},
+				DisableRetry: true,
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.URL.Path != "/"+target+"/_bulk" || r.URL.Query().Get("refresh") != "true" {
+						t.Fatalf("unexpected bulk target %s", r.URL)
+					}
+					decoder := json.NewDecoder(r.Body)
+					for _, want := range docs {
+						var action struct {
+							Index struct {
+								ID      string `json:"_id"`
+								Version int64  `json:"version"`
+								Type    string `json:"version_type"`
+							} `json:"index"`
+						}
+						var got domain.SearchDocument
+						if err := decoder.Decode(&action); err != nil {
+							t.Fatal(err)
+						}
+						if err := decoder.Decode(&got); err != nil || got != want || action.Index.ID != want.FoodID.String() || action.Index.Version != want.DocumentVersion || action.Index.Type != "external" {
+							t.Fatalf("incorrect bulk document: %v", err)
+						}
+					}
+					return response(r, 200, tc.body), nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = (&Client{transport: transport}).IndexBatch(t.Context(), target, docs)
+			if (err == nil) != tc.ok || calls != 1 {
+				t.Fatalf("bulk result %v after %d requests", err, calls)
+			}
+		})
+	}
+}
+
 func TestExternalVersionWrite(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

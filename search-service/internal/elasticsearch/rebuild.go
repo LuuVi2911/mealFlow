@@ -32,13 +32,60 @@ func (c *Client) CreateRebuildIndex(ctx context.Context, index string) error {
 	return c.createIndex(ctx, index, false)
 }
 
-func (c *Client) IndexInto(ctx context.Context, index string, doc domain.SearchDocument) error {
-	if !validRebuildIndex(index) {
-		return errors.New("invalid rebuild target")
+func (c *Client) IndexBatch(ctx context.Context, index string, docs []domain.SearchDocument) error {
+	if !validRebuildIndex(index) || len(docs) > 100 {
+		return errors.New("invalid rebuild batch")
+	}
+	if len(docs) == 0 {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	return c.writeDocument(ctx, index, doc, false)
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	for _, doc := range docs {
+		if doc.DocumentVersion < 1 || doc.FoodID == uuid.Nil {
+			return errors.New("invalid rebuild document")
+		}
+		action := map[string]any{"index": map[string]any{
+			"_id": doc.FoodID.String(), "version": doc.DocumentVersion, "version_type": "external",
+		}}
+		if err := encoder.Encode(action); err != nil {
+			return err
+		}
+		if err := encoder.Encode(doc); err != nil {
+			return err
+		}
+	}
+	// Refresh the page once so count and search validation see the new versions.
+	request := esapi.BulkRequest{Index: index, Body: &body, Refresh: "true"}
+	status, raw, err := readResponse(request.Do(ctx, c.transport))
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return fmt.Errorf("rebuild bulk status %d", status)
+	}
+	var result struct {
+		Errors bool `json:"errors"`
+		Items  []struct {
+			Index struct {
+				Status int `json:"status"`
+			} `json:"index"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return err
+	}
+	if result.Errors || len(result.Items) != len(docs) {
+		return errors.New("incomplete rebuild bulk write")
+	}
+	for _, item := range result.Items {
+		if item.Index.Status != 200 && item.Index.Status != 201 {
+			return fmt.Errorf("rebuild bulk item status %d", item.Index.Status)
+		}
+	}
+	return nil
 }
 
 func (c *Client) VerifyDocuments(ctx context.Context, index string, documents []domain.SearchDocument) error {
